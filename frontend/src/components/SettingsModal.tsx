@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   X,
   Sliders,
@@ -16,13 +16,30 @@ import {
   Clock,
   Monitor,
   Activity,
+  Moon,
+  Sun,
 } from 'lucide-react';
-import { PresetItem } from './RadioTuningPanel';
-import { DongleHardwareConfig, R820T_GAIN_STEPS } from './DongleConfigModal';
-import { useUiSettings } from '../context/UiSettingsContext';
+import {
+  DongleHardwareConfig,
+  PresetChannel,
+  R820T_GAIN_STEPS,
+  RadioPreset,
+  WaterfallBackendSettings,
+} from '../types/sdr';
+import { useTheme } from '../context/ThemeContext';
+import { useUiSettings, WaterfallColormap } from '../context/UiSettingsContext';
+import { WATERFALL_COLORMAPS } from '../utils/colormaps';
 import { readStoredToken } from '../utils/authStorage';
+import { formatFreqMHz } from '../utils/frequency';
 
-export type SettingsTab = 'dongle' | 'channels' | 'recording' | 'storage' | 'password' | 'interface';
+export type SettingsTab =
+  | 'dongle'
+  | 'channels'
+  | 'waterfall'
+  | 'recording'
+  | 'storage'
+  | 'password'
+  | 'interface';
 
 export interface StorageSettings {
   retention_days: number;
@@ -45,6 +62,16 @@ export interface DeviceItem {
   available: boolean;
 }
 
+interface SubFreqDraft {
+  name: string;
+  frequencyMHz: string;
+  modulation: string;
+  squelch_threshold: number;
+}
+
+const MODULATION_OPTIONS = ['AM', 'NFM', 'WFM', 'USB', 'LSB'] as const;
+const CATEGORY_OPTIONS = ['Airband', 'Marine', 'Ham', 'General'] as const;
+
 export function validateFrequency(freqMHz: number, category: string): string | null {
   if (isNaN(freqMHz) || freqMHz <= 0) {
     return 'Please enter a valid positive frequency.';
@@ -66,6 +93,312 @@ export function validateFrequency(freqMHz: number, category: string): string | n
   return null;
 }
 
+export function validateChannelGroupDraft(
+  freqs: SubFreqDraft[],
+  category: string,
+  sampleRate: number
+): string | null {
+  if (freqs.length === 0 || freqs.length > 3) {
+    return 'Channel must contain between 1 and 3 frequencies.';
+  }
+
+  const hzList: number[] = [];
+  for (const item of freqs) {
+    const freqMHz = parseFloat(item.frequencyMHz);
+    if (isNaN(freqMHz) || freqMHz <= 0) {
+      return 'Please enter a valid positive frequency for all sub-channels.';
+    }
+    if (freqMHz > 450.0) {
+      return 'Frequency exceeds allowed Ham/Airband range (Max 450.000 MHz).';
+    }
+    hzList.push(Math.round(freqMHz * 1_000_000));
+  }
+
+  const minHz = Math.min(...hzList);
+  const maxHz = Math.max(...hzList);
+  const spanHz = maxHz - minHz;
+  const usableBwHz = Math.floor(0.85 * Math.max(1, sampleRate));
+
+  if (spanHz > usableBwHz) {
+    return `Frequency span (${(spanHz / 1e6).toFixed(3)} MHz) exceeds RTL-SDR usable bandwidth (${(usableBwHz / 1e6).toFixed(3)} MHz at ${(sampleRate / 1e6).toFixed(3)} MS/s).`;
+  }
+
+  for (const item of freqs) {
+    const err = validateFrequency(parseFloat(item.frequencyMHz), category);
+    if (err) return err;
+  }
+
+  return null;
+}
+
+function getPresetSubChannels(preset: RadioPreset): PresetChannel[] {
+  if (preset.frequencies && preset.frequencies.length > 0) {
+    return preset.frequencies.slice(0, 3);
+  }
+  if (preset.channels && preset.channels.length > 0) {
+    return preset.channels.slice(0, 3);
+  }
+  return [
+    {
+      slot: 0,
+      frequency_hz: preset.frequency_hz,
+      modulation: preset.modulation,
+      squelch_threshold: preset.squelch_threshold ?? -42.0,
+    },
+  ];
+}
+
+interface ChannelEditorFormProps {
+  title: string;
+  submitLabel: string;
+  initialName?: string;
+  initialCategory?: string;
+  initialFreqs?: SubFreqDraft[];
+  sampleRate: number;
+  onCancel: () => void;
+  onSubmit: (payload: {
+    name: string;
+    category: string;
+    frequencies: PresetChannel[];
+  }) => void;
+}
+
+const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
+  title,
+  submitLabel,
+  initialName = '',
+  initialCategory = 'Airband',
+  initialFreqs = [{ name: '', frequencyMHz: '118.200', modulation: 'AM', squelch_threshold: -42.0 }],
+  sampleRate,
+  onCancel,
+  onSubmit,
+}) => {
+  const [name, setName] = useState(initialName);
+  const [category, setCategory] = useState(initialCategory);
+  const [subFreqs, setSubFreqs] = useState<SubFreqDraft[]>(initialFreqs);
+
+  const validationError = useMemo(
+    () => validateChannelGroupDraft(subFreqs, category, sampleRate),
+    [subFreqs, category, sampleRate]
+  );
+
+  const handleAddSubFreq = () => {
+    if (subFreqs.length >= 3) return;
+    const last = subFreqs[subFreqs.length - 1];
+    setSubFreqs([
+      ...subFreqs,
+      {
+        name: '',
+        frequencyMHz: last ? last.frequencyMHz : '118.200',
+        modulation: last ? last.modulation : 'AM',
+        squelch_threshold: last ? last.squelch_threshold : -42.0,
+      },
+    ]);
+  };
+
+  const handleRemoveSubFreq = (idx: number) => {
+    if (subFreqs.length <= 1) return;
+    setSubFreqs(subFreqs.filter((_, i) => i !== idx));
+  };
+
+  const updateSubFreq = (idx: number, patch: Partial<SubFreqDraft>) => {
+    setSubFreqs(subFreqs.map((item, i) => (i === idx ? { ...item, ...patch } : item)));
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim() || validationError) return;
+
+    const frequencies: PresetChannel[] = subFreqs.map((item, idx) => ({
+      slot: idx,
+      name: item.name.trim() || null,
+      frequency_hz: Math.round(parseFloat(item.frequencyMHz) * 1_000_000),
+      modulation: item.modulation,
+      squelch_threshold: item.squelch_threshold,
+    }));
+
+    onSubmit({
+      name: name.trim(),
+      category,
+      frequencies,
+    });
+  };
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="bg-nvr-surface border border-nvr-accent/40 rounded-cards p-4 space-y-3"
+    >
+      <div className="flex items-center justify-between">
+        <div className="text-xs font-semibold text-nvr-text">{title}</div>
+        <span className="text-[10px] font-mono text-nvr-muted">
+          Max span: {(Math.floor(0.85 * sampleRate) / 1e6).toFixed(3)} MHz
+        </span>
+      </div>
+
+      {validationError && (
+        <div
+          className="flex items-center gap-2 p-2.5 rounded-inputs bg-nvr-rec/10 border border-nvr-rec/40 text-nvr-rec text-xs font-mono"
+          role="alert"
+        >
+          <AlertCircle className="w-4 h-4 flex-shrink-0 text-nvr-rec" />
+          <span>{validationError}</span>
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label htmlFor="preset-name-input" className="block text-[11px] text-nvr-muted mb-1">
+            Channel Name
+          </label>
+          <input
+            id="preset-name-input"
+            type="text"
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="e.g. Tower 1"
+            className="w-full bg-nvr-bg border border-nvr-border focus:border-nvr-accent rounded-inputs px-2.5 py-1.5 text-xs text-nvr-text outline-none"
+          />
+        </div>
+        <div>
+          <label htmlFor="preset-category-select" className="block text-[11px] text-nvr-muted mb-1">
+            Category
+          </label>
+          <select
+            id="preset-category-select"
+            aria-label="Category"
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+            className="w-full bg-nvr-bg border border-nvr-border focus:border-nvr-accent rounded-inputs px-2.5 py-1.5 text-xs text-nvr-text outline-none"
+          >
+            {CATEGORY_OPTIONS.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* Sub-frequencies 1..3 */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-medium text-nvr-muted">
+            Sub-Channels ({subFreqs.length}/3)
+          </span>
+          <button
+            type="button"
+            onClick={handleAddSubFreq}
+            disabled={subFreqs.length >= 3}
+            className="flex items-center gap-1 px-2 py-1 rounded-buttons bg-nvr-elevated border border-nvr-border hover:border-nvr-accent text-[11px] text-nvr-text disabled:opacity-40 cursor-pointer"
+          >
+            <Plus className="w-3 h-3 text-nvr-accent" />
+            <span>Add Frequency</span>
+          </button>
+        </div>
+
+        {subFreqs.map((item, idx) => (
+          <div
+            key={idx}
+            className="grid grid-cols-12 gap-2 items-end bg-nvr-bg border border-nvr-border rounded-inputs p-2"
+          >
+            <div className="col-span-3">
+              <label className="block text-[10px] text-nvr-muted mb-1">
+                CH{idx + 1} Label
+              </label>
+              <input
+                type="text"
+                aria-label={`Sub-channel ${idx + 1} label`}
+                value={item.name}
+                onChange={(e) => updateSubFreq(idx, { name: e.target.value })}
+                placeholder={`CH${idx + 1}`}
+                className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-2 py-1 text-xs text-nvr-text outline-none"
+              />
+            </div>
+
+            <div className="col-span-4">
+              <label className="block text-[10px] text-nvr-muted mb-1">
+                Frequency (MHz)
+              </label>
+              <input
+                type="number"
+                step="0.001"
+                required
+                aria-label={`Sub-channel frequency ${idx + 1}`}
+                value={item.frequencyMHz}
+                onChange={(e) => updateSubFreq(idx, { frequencyMHz: e.target.value })}
+                className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-2 py-1 text-xs text-nvr-text font-mono outline-none"
+              />
+            </div>
+
+            <div className="col-span-2">
+              <label className="block text-[10px] text-nvr-muted mb-1">Mode</label>
+              <select
+                aria-label={`Sub-channel modulation ${idx + 1}`}
+                value={item.modulation}
+                onChange={(e) => updateSubFreq(idx, { modulation: e.target.value })}
+                className="w-full bg-nvr-surface border border-nvr-border rounded-inputs px-1.5 py-1 text-xs text-nvr-text font-mono outline-none"
+              >
+                {MODULATION_OPTIONS.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="col-span-2">
+              <label className="block text-[10px] text-nvr-muted mb-1">SQL (dBFS)</label>
+              <input
+                type="number"
+                step="1"
+                aria-label={`Sub-channel squelch ${idx + 1}`}
+                value={item.squelch_threshold}
+                onChange={(e) =>
+                  updateSubFreq(idx, {
+                    squelch_threshold: parseFloat(e.target.value) || -42,
+                  })
+                }
+                className="w-full bg-nvr-surface border border-nvr-border rounded-inputs px-1.5 py-1 text-xs text-nvr-text font-mono outline-none"
+              />
+            </div>
+
+            <div className="col-span-1 flex justify-end">
+              <button
+                type="button"
+                disabled={subFreqs.length <= 1}
+                onClick={() => handleRemoveSubFreq(idx)}
+                aria-label={`Remove sub-channel ${idx + 1}`}
+                className="p-1 text-nvr-muted hover:text-nvr-rec disabled:opacity-30 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="flex justify-end gap-2 pt-1">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="px-3 py-1.5 text-xs text-nvr-muted hover:text-nvr-text cursor-pointer"
+        >
+          Cancel
+        </button>
+        <button
+          type="submit"
+          disabled={Boolean(validationError)}
+          className="px-3.5 py-1.5 text-xs bg-nvr-accent text-white font-medium rounded-buttons hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity cursor-pointer"
+        >
+          {submitLabel}
+        </button>
+      </div>
+    </form>
+  );
+};
+
 export interface SettingsModalProps {
   isOpen: boolean;
   initialTab?: SettingsTab;
@@ -74,16 +407,18 @@ export interface SettingsModalProps {
   onRestartDongle?: () => Promise<{ success: boolean; error?: string } | void> | void;
   onSaveStorage: (settings: StorageSettings) => Promise<void> | void;
   onSaveRecording?: (settings: RecordingSettings) => Promise<void> | void;
+  onSaveWaterfall?: (settings: WaterfallBackendSettings) => Promise<void> | void;
   onChangePassword: (passwords: {
     old_password: string;
     new_password: string;
   }) => Promise<{ success: boolean; error?: string } | void> | void;
-  presets?: PresetItem[];
-  onSavePreset?: (preset: Omit<PresetItem, 'id'> | PresetItem) => void;
-  onDeletePreset?: (presetId: number) => void;
+  presets?: RadioPreset[];
+  onSavePreset?: (preset: Omit<RadioPreset, 'id'> | RadioPreset) => void;
+  onDeletePreset?: (presetId: string | number) => void;
   initialDongleConfig?: DongleHardwareConfig;
   initialStorageSettings?: StorageSettings;
   initialRecordingSettings?: Partial<RecordingSettings>;
+  initialWaterfallSettings?: Partial<WaterfallBackendSettings>;
   diskUsedGB?: number;
   diskTotalGB?: number;
   className?: string;
@@ -97,6 +432,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onRestartDongle,
   onSaveStorage,
   onSaveRecording,
+  onSaveWaterfall,
   onChangePassword,
   presets = [],
   onSavePreset,
@@ -104,22 +440,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   initialDongleConfig,
   initialStorageSettings,
   initialRecordingSettings,
+  initialWaterfallSettings,
   diskUsedGB = 14.8,
   diskTotalGB = 100.0,
   className = '',
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+  const { theme, setTheme } = useTheme();
+  const {
+    settings: uiSettings,
+    updateSettings: updateUiSettings,
+    resetSettings: resetUiSettings,
+  } = useUiSettings();
 
-  // Sync tab and dongle config when modal opens
   useEffect(() => {
     setActiveTab(initialTab);
     if (isOpen && initialDongleConfig) {
       setDongleConfig((prev) => ({ ...prev, ...initialDongleConfig }));
     }
-  }, [initialTab, isOpen]);
-
-  // UI Settings Context hook
-  const { settings: uiSettings, updateSettings: updateUiSettings, resetSettings: resetUiSettings } = useUiSettings();
+  }, [initialTab, isOpen, initialDongleConfig]);
 
   // Devices enumeration
   const [devices, setDevices] = useState<DeviceItem[]>([
@@ -134,7 +473,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       .then((data) => {
         if (Array.isArray(data) && data.length > 0) {
           setDevices(data);
-          // If current dongleConfig.device_index doesn't match an available device, set to first device
           setDongleConfig((prev) => {
             if (!data.some((d: DeviceItem) => d.index === prev.device_index)) {
               return { ...prev, device_index: data[0].index };
@@ -185,39 +523,43 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setDongleRestartFeedback(err?.message || 'Error restarting device');
     } finally {
       setDongleRestarting(false);
-      setTimeout(() => {
-        setDongleRestartFeedback(null);
-      }, 4000);
+      setTimeout(() => setDongleRestartFeedback(null), 4000);
     }
   };
 
-  // Tab 2: Channel Presets Manager State
+  // Tab 2: Channels State
   const [showAddPreset, setShowAddPreset] = useState(false);
-  const [presetError, setPresetError] = useState<string | null>(null);
-  const [presetForm, setPresetForm] = useState({
-    name: '',
-    frequencyMHz: '118.200',
-    modulation: 'AM',
-    category: 'Airband',
-    squelch_threshold: -42.0,
-  });
-  const [editingPreset, setEditingPreset] = useState<PresetItem | null>(null);
-  const [editPresetError, setEditPresetError] = useState<string | null>(null);
-  const [editPresetForm, setEditPresetForm] = useState({
-    name: '',
-    frequencyMHz: '118.200',
-    modulation: 'AM',
-    category: 'Airband',
-    squelch_threshold: -42.0,
-  });
+  const [editingPreset, setEditingPreset] = useState<RadioPreset | null>(null);
 
-  // Tab: Recording Settings State
+  // Tab 3: Waterfall Backend & Display State
+  const [waterfallSettings, setWaterfallSettings] = useState<WaterfallBackendSettings>({
+    waterfall_fft_size: initialWaterfallSettings?.waterfall_fft_size ?? 16384,
+    waterfall_size: initialWaterfallSettings?.waterfall_size ?? 1024,
+    waterfall_compression: initialWaterfallSettings?.waterfall_compression ?? 'zstd',
+    waterfall_brightness_offset:
+      initialWaterfallSettings?.waterfall_brightness_offset ?? uiSettings.waterfallBrightness,
+    waterfall_colormap:
+      initialWaterfallSettings?.waterfall_colormap ?? uiSettings.waterfallColormap,
+    waterfall_min_db:
+      initialWaterfallSettings?.waterfall_min_db ?? uiSettings.waterfallMinDb,
+    waterfall_max_db:
+      initialWaterfallSettings?.waterfall_max_db ?? uiSettings.waterfallMaxDb,
+    waterfall_auto_range:
+      initialWaterfallSettings?.waterfall_auto_range ?? uiSettings.waterfallAutoRange,
+    waterfall_fps: initialWaterfallSettings?.waterfall_fps ?? uiSettings.waterfallFps,
+  });
+  const [waterfallSaving, setWaterfallSaving] = useState(false);
+  const [waterfallSaved, setWaterfallSaved] = useState(false);
+  const [waterfallError, setWaterfallError] = useState<string | null>(null);
+
+  // Tab 4: Recording Settings State
   const [recordingSettings, setRecordingSettings] = useState<RecordingSettings>({
     min_speech_duration_ms: initialRecordingSettings?.min_speech_duration_ms ?? 300,
     pre_roll_ms: initialRecordingSettings?.pre_roll_ms ?? 500,
     hang_time_ms: initialRecordingSettings?.hang_time_ms ?? 1000,
     max_transmission_sec: initialRecordingSettings?.max_transmission_sec ?? 300,
-    enable_squelch_tail_suppression: initialRecordingSettings?.enable_squelch_tail_suppression ?? true,
+    enable_squelch_tail_suppression:
+      initialRecordingSettings?.enable_squelch_tail_suppression ?? true,
     server_timezone: initialRecordingSettings?.server_timezone ?? 'auto',
   });
   const [recordingSaving, setRecordingSaving] = useState(false);
@@ -245,19 +587,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     fetch('/api/system/settings', { headers })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (data) {
-          setRecordingSettings((prev) => ({
-            ...prev,
-            min_speech_duration_ms: data.min_speech_duration_ms ?? prev.min_speech_duration_ms,
-            pre_roll_ms: data.pre_roll_ms ?? prev.pre_roll_ms,
-            hang_time_ms: data.hang_time_ms ?? prev.hang_time_ms,
-            max_transmission_sec: data.max_transmission_sec ?? prev.max_transmission_sec,
-            enable_squelch_tail_suppression: data.enable_squelch_tail_suppression !== undefined
+        if (!data) return;
+        setRecordingSettings((prev) => ({
+          ...prev,
+          min_speech_duration_ms: data.min_speech_duration_ms ?? prev.min_speech_duration_ms,
+          pre_roll_ms: data.pre_roll_ms ?? prev.pre_roll_ms,
+          hang_time_ms: data.hang_time_ms ?? prev.hang_time_ms,
+          max_transmission_sec: data.max_transmission_sec ?? prev.max_transmission_sec,
+          enable_squelch_tail_suppression:
+            data.enable_squelch_tail_suppression !== undefined
               ? Boolean(data.enable_squelch_tail_suppression)
               : prev.enable_squelch_tail_suppression,
-            server_timezone: data.server_timezone || prev.server_timezone,
-          }));
-        }
+          server_timezone: data.server_timezone || prev.server_timezone,
+        }));
+        setWaterfallSettings((prev) => ({
+          ...prev,
+          waterfall_fft_size: data.waterfall_fft_size ?? prev.waterfall_fft_size,
+          waterfall_size: data.waterfall_size ?? prev.waterfall_size,
+          waterfall_compression:
+            data.waterfall_compression === 'none' ? 'none' : prev.waterfall_compression,
+          waterfall_brightness_offset:
+            data.waterfall_brightness_offset ?? prev.waterfall_brightness_offset,
+          waterfall_colormap: data.waterfall_colormap || prev.waterfall_colormap,
+          waterfall_min_db: data.waterfall_min_db ?? prev.waterfall_min_db,
+          waterfall_max_db: data.waterfall_max_db ?? prev.waterfall_max_db,
+          waterfall_auto_range:
+            data.waterfall_auto_range !== undefined
+              ? Boolean(data.waterfall_auto_range)
+              : prev.waterfall_auto_range,
+          waterfall_fps: data.waterfall_fps ?? prev.waterfall_fps,
+        }));
       })
       .catch(() => {});
   };
@@ -267,6 +626,85 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       fetchServerSettingsAndTime();
     }
   }, [isOpen, activeTab]);
+
+  // Tab 5: Storage Settings State
+  const [storageSettings, setStorageSettings] = useState<StorageSettings>({
+    retention_days: initialStorageSettings?.retention_days ?? 14,
+    max_disk_usage_percent: initialStorageSettings?.max_disk_usage_percent ?? 90,
+    audio_format: initialStorageSettings?.audio_format ?? 'opus',
+  });
+  const [storageSaving, setStorageSaving] = useState(false);
+  const [storageSaved, setStorageSaved] = useState(false);
+
+  // Tab 6: Password State
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordStatus, setPasswordStatus] = useState<{
+    type: 'idle' | 'loading' | 'success' | 'error';
+    message?: string;
+  }>({ type: 'idle' });
+
+  if (!isOpen) return null;
+
+  const handleSaveDongleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setDongleSaving(true);
+    try {
+      await onSaveDongle(dongleConfig);
+      setDongleSaved(true);
+      setTimeout(() => setDongleSaved(false), 2500);
+    } finally {
+      setDongleSaving(false);
+    }
+  };
+
+  const handleSaveWaterfallSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (waterfallSettings.waterfall_min_db >= waterfallSettings.waterfall_max_db) {
+      setWaterfallError('Min dB floor must be strictly less than Max dB ceiling.');
+      return;
+    }
+    setWaterfallError(null);
+    setWaterfallSaving(true);
+    try {
+      if (onSaveWaterfall) {
+        await onSaveWaterfall(waterfallSettings);
+      } else {
+        const token = readStoredToken();
+        const headers: HeadersInit = {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        };
+        const res = await fetch('/api/system/settings', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            ...waterfallSettings,
+            waterfall_auto_range: waterfallSettings.waterfall_auto_range ? 1 : 0,
+          }),
+        });
+        if (!res.ok) {
+          throw new Error(`Failed to save waterfall settings (${res.status})`);
+        }
+      }
+      updateUiSettings({
+        waterfallColormap: waterfallSettings.waterfall_colormap as WaterfallColormap,
+        waterfallBrightness: waterfallSettings.waterfall_brightness_offset,
+        waterfallMinDb: waterfallSettings.waterfall_min_db,
+        waterfallMaxDb: waterfallSettings.waterfall_max_db,
+        waterfallAutoRange: waterfallSettings.waterfall_auto_range,
+        waterfallFps: waterfallSettings.waterfall_fps,
+      });
+      setWaterfallSaved(true);
+      setTimeout(() => setWaterfallSaved(false), 2500);
+    } catch (err: any) {
+      setWaterfallError(err?.message || 'Failed to save waterfall settings.');
+      setWaterfallSaved(false);
+    } finally {
+      setWaterfallSaving(false);
+    }
+  };
 
   const handleSaveRecordingSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -285,7 +723,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           headers,
           body: JSON.stringify({
             ...recordingSettings,
-            enable_squelch_tail_suppression: recordingSettings.enable_squelch_tail_suppression ? 1 : 0,
+            enable_squelch_tail_suppression: recordingSettings.enable_squelch_tail_suppression
+              ? 1
+              : 0,
           }),
         });
         if (!res.ok) {
@@ -299,39 +739,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setRecordingSaved(false);
     } finally {
       setRecordingSaving(false);
-    }
-  };
-
-  // Tab 3: Storage Settings State
-  const [storageSettings, setStorageSettings] = useState<StorageSettings>({
-    retention_days: initialStorageSettings?.retention_days ?? 14,
-    max_disk_usage_percent: initialStorageSettings?.max_disk_usage_percent ?? 90,
-    audio_format: initialStorageSettings?.audio_format ?? 'opus',
-  });
-  const [storageSaving, setStorageSaving] = useState(false);
-  const [storageSaved, setStorageSaved] = useState(false);
-
-  // Tab 4: Password State
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [passwordStatus, setPasswordStatus] = useState<{
-    type: 'idle' | 'loading' | 'success' | 'error';
-    message?: string;
-  }>({ type: 'idle' });
-
-  if (!isOpen) return null;
-
-  // Handlers
-  const handleSaveDongleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setDongleSaving(true);
-    try {
-      await onSaveDongle(dongleConfig);
-      setDongleSaved(true);
-      setTimeout(() => setDongleSaved(false), 2500);
-    } finally {
-      setDongleSaving(false);
     }
   };
 
@@ -381,106 +788,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  const handleAddChannelSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!presetForm.name.trim()) return;
-
-    const freqVal = parseFloat(presetForm.frequencyMHz);
-    const err = validateFrequency(freqVal, presetForm.category);
-    if (err) {
-      setPresetError(err);
-      return;
-    }
-    setPresetError(null);
-
-    const freqHz = Math.round(freqVal * 1e6);
-
-    if (onSavePreset) {
-      onSavePreset({
-        name: presetForm.name.trim(),
-        frequency_hz: freqHz,
-        modulation: presetForm.modulation,
-        category: presetForm.category,
-        squelch_threshold: presetForm.squelch_threshold,
-      });
-    }
-
-    setPresetForm({
-      name: '',
-      frequencyMHz: '118.200',
-      modulation: 'AM',
-      category: 'Airband',
-      squelch_threshold: -42.0,
-    });
-    setPresetError(null);
-    setShowAddPreset(false);
-  };
-
-  const handleStartEditPreset = (p: PresetItem) => {
-    setEditingPreset(p);
-    setEditPresetForm({
-      name: p.name,
-      frequencyMHz: (p.frequency_hz / 1e6).toFixed(3),
-      modulation: p.modulation,
-      category: p.category || 'General',
-      squelch_threshold: p.squelch_threshold ?? -42.0,
-    });
-    setEditPresetError(null);
-  };
-
-  const handleEditChannelSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingPreset || !editPresetForm.name.trim()) return;
-
-    const freqVal = parseFloat(editPresetForm.frequencyMHz);
-    const err = validateFrequency(freqVal, editPresetForm.category);
-    if (err) {
-      setEditPresetError(err);
-      return;
-    }
-    setEditPresetError(null);
-
-    const freqHz = Math.round(freqVal * 1e6);
-
-    if (onSavePreset) {
-      onSavePreset({
-        id: editingPreset.id,
-        name: editPresetForm.name.trim(),
-        frequency_hz: freqHz,
-        modulation: editPresetForm.modulation,
-        category: editPresetForm.category,
-        squelch_threshold: editPresetForm.squelch_threshold,
-      });
-    }
-
-    setEditingPreset(null);
-  };
-
   const diskPercent = Math.min(100, Math.round((diskUsedGB / (diskTotalGB || 1)) * 100));
+  const activeSampleRate = dongleConfig.sample_rate ?? 2048000;
+
+  const tabs: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [
+    { id: 'dongle', label: 'Dongle', icon: <Sliders className="w-3.5 h-3.5 shrink-0" /> },
+    { id: 'channels', label: 'Channels', icon: <Radio className="w-3.5 h-3.5 shrink-0" /> },
+    { id: 'waterfall', label: 'Waterfall', icon: <Activity className="w-3.5 h-3.5 shrink-0" /> },
+    { id: 'recording', label: 'Recording', icon: <Mic className="w-3.5 h-3.5 shrink-0" /> },
+    { id: 'storage', label: 'Storage', icon: <HardDrive className="w-3.5 h-3.5 shrink-0" /> },
+    { id: 'password', label: 'Password', icon: <KeyRound className="w-3.5 h-3.5 shrink-0" /> },
+    { id: 'interface', label: 'Interface', icon: <Monitor className="w-3.5 h-3.5 shrink-0" /> },
+  ];
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-obsidian/80 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-nvr-bg/80 backdrop-blur-sm p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-dialog-title"
     >
       <div
         data-testid="settings-modal-panel"
-        className={`w-[780px] max-w-[95vw] h-[580px] max-h-[90vh] bg-obsidian border border-charcoal rounded-cards overflow-hidden shadow-2xl flex flex-col ${className}`}
+        className={`w-[820px] max-w-[95vw] h-[620px] max-h-[90vh] bg-nvr-surface border border-nvr-border rounded-cards overflow-hidden shadow-sm flex flex-col ${className}`}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-charcoal bg-ash/50 shrink-0">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-nvr-border bg-nvr-elevated shrink-0">
           <div className="flex items-center gap-2.5">
-            <Sliders className="w-5 h-5 text-phosphor-green" />
-            <h2 id="settings-dialog-title" className="text-base font-medium text-snow">
-              Settings & Configuration
+            <Sliders className="w-5 h-5 text-nvr-accent" />
+            <h2 id="settings-dialog-title" className="text-base font-medium text-nvr-text">
+              Settings &amp; Configuration
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-inputs text-smoke hover:text-snow hover:bg-charcoal transition-colors cursor-pointer"
+            className="p-1 rounded-inputs text-nvr-muted hover:text-nvr-text hover:bg-nvr-surface transition-colors cursor-pointer"
             aria-label="Close settings"
           >
             <X className="w-5 h-5" />
@@ -488,1314 +831,1264 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Main Body: Left Vertical Tabs + Fixed-Frame Right Content */}
-        <div className="flex flex-1 min-h-0 overflow-hidden">
+        <div className="flex flex-1 min-h-0 overflow-hidden bg-nvr-bg">
           <div
-            className="w-48 shrink-0 border-r border-charcoal bg-ash/30 p-3 flex flex-col gap-1 overflow-y-auto"
+            className="w-48 shrink-0 border-r border-nvr-border bg-nvr-surface p-3 flex flex-col gap-1 overflow-y-auto"
             role="tablist"
             aria-orientation="vertical"
           >
-            <button
-              role="tab"
-              aria-selected={activeTab === 'dongle'}
-              onClick={() => setActiveTab('dongle')}
-              className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-inputs text-xs font-medium text-left transition-colors cursor-pointer ${
-                activeTab === 'dongle'
-                  ? 'bg-phosphor-green/10 text-phosphor-green border border-phosphor-green/30'
-                  : 'border border-transparent text-silver-mist hover:text-snow hover:bg-ash/60'
-              }`}
-            >
-              <Sliders className="w-3.5 h-3.5 shrink-0" />
-              <span>Dongle</span>
-            </button>
-
-            <button
-              role="tab"
-              aria-selected={activeTab === 'channels'}
-              onClick={() => setActiveTab('channels')}
-              className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-inputs text-xs font-medium text-left transition-colors cursor-pointer ${
-                activeTab === 'channels'
-                  ? 'bg-phosphor-green/10 text-phosphor-green border border-phosphor-green/30'
-                  : 'border border-transparent text-silver-mist hover:text-snow hover:bg-ash/60'
-              }`}
-            >
-              <Radio className="w-3.5 h-3.5 shrink-0" />
-              <span>Channel Setup</span>
-            </button>
-
-            <button
-              role="tab"
-              aria-selected={activeTab === 'recording'}
-              onClick={() => setActiveTab('recording')}
-              className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-inputs text-xs font-medium text-left transition-colors cursor-pointer ${
-                activeTab === 'recording'
-                  ? 'bg-phosphor-green/10 text-phosphor-green border border-phosphor-green/30'
-                  : 'border border-transparent text-silver-mist hover:text-snow hover:bg-ash/60'
-              }`}
-            >
-              <Mic className="w-3.5 h-3.5 shrink-0" />
-              <span>Recording Setup</span>
-            </button>
-
-            <button
-              role="tab"
-              aria-selected={activeTab === 'storage'}
-              onClick={() => setActiveTab('storage')}
-              className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-inputs text-xs font-medium text-left transition-colors cursor-pointer ${
-                activeTab === 'storage'
-                  ? 'bg-phosphor-green/10 text-phosphor-green border border-phosphor-green/30'
-                  : 'border border-transparent text-silver-mist hover:text-snow hover:bg-ash/60'
-              }`}
-            >
-              <HardDrive className="w-3.5 h-3.5 shrink-0" />
-              <span>Storage</span>
-            </button>
-
-            <button
-              role="tab"
-              aria-selected={activeTab === 'interface'}
-              onClick={() => setActiveTab('interface')}
-              className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-inputs text-xs font-medium text-left transition-colors cursor-pointer ${
-                activeTab === 'interface'
-                  ? 'bg-phosphor-green/10 text-phosphor-green border border-phosphor-green/30'
-                  : 'border border-transparent text-silver-mist hover:text-snow hover:bg-ash/60'
-              }`}
-            >
-              <Monitor className="w-3.5 h-3.5 shrink-0" />
-              <span>Interface</span>
-            </button>
-
-            <button
-              role="tab"
-              aria-selected={activeTab === 'password'}
-              onClick={() => setActiveTab('password')}
-              className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-inputs text-xs font-medium text-left transition-colors cursor-pointer ${
-                activeTab === 'password'
-                  ? 'bg-phosphor-green/10 text-phosphor-green border border-phosphor-green/30'
-                  : 'border border-transparent text-silver-mist hover:text-snow hover:bg-ash/60'
-              }`}
-            >
-              <KeyRound className="w-3.5 h-3.5 shrink-0" />
-              <span>Password</span>
-            </button>
+            {tabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-inputs text-xs font-medium text-left transition-colors cursor-pointer ${
+                  activeTab === tab.id
+                    ? 'bg-nvr-accent/15 text-nvr-accent border border-nvr-accent/40'
+                    : 'border border-transparent text-nvr-muted hover:text-nvr-text hover:bg-nvr-elevated'
+                }`}
+              >
+                {tab.icon}
+                <span>{tab.label}</span>
+              </button>
+            ))}
           </div>
 
           {/* Tab Contents */}
           <div className="flex-1 min-w-0 p-6 overflow-y-auto">
-          {/* TAB 1: DONGLE */}
-          {activeTab === 'dongle' && (
-            <form onSubmit={handleSaveDongleSubmit} className="space-y-5">
-              {/* Device Selector */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-medium text-silver-mist">
-                    Detected SDR Device
-                  </label>
-                  <button
-                    type="button"
-                    onClick={refreshDevices}
-                    className="text-[11px] text-phosphor-green hover:underline cursor-pointer flex items-center gap-1 font-mono"
-                  >
-                    <span>↻ Rescan Devices</span>
-                  </button>
-                </div>
-                <select
-                  value={dongleConfig.device_index ?? 0}
-                  onChange={(e) =>
-                    setDongleConfig({ ...dongleConfig, device_index: parseInt(e.target.value, 10) })
-                  }
-                  className="w-full bg-ash border border-slate focus:border-phosphor-green rounded-inputs px-3 py-2 text-xs text-snow outline-none"
-                >
-                  {devices.map((d) => (
-                    <option key={d.index} value={d.index}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
-                <p className="text-[11px] text-smoke mt-1 font-mono">
-                  Real-time USB device enumeration from rtl_test binary.
-                </p>
-              </div>
-
-              {/* Crystal Calibration PPM */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label htmlFor="ppm-input" className="text-xs font-medium text-silver-mist">
-                    Frequency Calibration (PPM Correction)
-                  </label>
-                  <span className="text-xs font-mono text-phosphor-green">
-                    {(dongleConfig.ppm_offset ?? 0) > 0 ? `+${dongleConfig.ppm_offset}` : dongleConfig.ppm_offset} PPM
-                  </span>
-                </div>
-                <input
-                  id="ppm-input"
-                  type="range"
-                  min="-100"
-                  max="100"
-                  step="1"
-                  value={dongleConfig.ppm_offset ?? 0}
-                  onChange={(e) =>
-                    setDongleConfig({ ...dongleConfig, ppm_offset: parseInt(e.target.value, 10) })
-                  }
-                  className="w-full accent-phosphor-green cursor-pointer"
-                />
-              </div>
-
-              {/* RF Gain Mode & Slider */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-medium text-silver-mist">
-                    RF Gain Control & Level
-                  </label>
-                  <div className="flex items-center gap-3">
-                    <label className="flex items-center gap-1.5 text-xs text-silver-mist cursor-pointer">
-                      <input
-                        type="radio"
-                        name="gain_mode"
-                        checked={dongleConfig.gain_mode === 'manual'}
-                        onChange={() => setDongleConfig({ ...dongleConfig, gain_mode: 'manual' })}
-                        className="accent-phosphor-green"
-                      />
-                      <span>Manual</span>
+            {/* TAB 1: DONGLE */}
+            {activeTab === 'dongle' && (
+              <form onSubmit={handleSaveDongleSubmit} className="space-y-5">
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label htmlFor="dongle-device-select" className="text-xs font-medium text-nvr-text">
+                      Detected RTL-SDR Device
                     </label>
-                    <label className="flex items-center gap-1.5 text-xs text-silver-mist cursor-pointer">
-                      <input
-                        type="radio"
-                        name="gain_mode"
-                        checked={dongleConfig.gain_mode === 'auto'}
-                        onChange={() => setDongleConfig({ ...dongleConfig, gain_mode: 'auto' })}
-                        className="accent-phosphor-green"
-                      />
-                      <span>Auto AGC</span>
-                    </label>
-                  </div>
-                </div>
-
-                {dongleConfig.gain_mode === 'manual' ? (
-                  <div className="flex items-center gap-3">
-                    <input
-                      type="range"
-                      min="0"
-                      max={R820T_GAIN_STEPS.length - 1}
-                      step="1"
-                      value={R820T_GAIN_STEPS.indexOf(dongleConfig.rf_gain ?? 38.6) >= 0 ? R820T_GAIN_STEPS.indexOf(dongleConfig.rf_gain ?? 38.6) : 21}
-                      onChange={(e) => {
-                        const idx = parseInt(e.target.value, 10);
-                        setDongleConfig({ ...dongleConfig, rf_gain: R820T_GAIN_STEPS[idx] });
-                      }}
-                      className="flex-1 accent-phosphor-green cursor-pointer"
-                    />
-                    <span className="font-mono text-xs text-phosphor-green w-16 text-right">
-                      {(dongleConfig.rf_gain ?? 38.6).toFixed(1)} dB
-                    </span>
-                  </div>
-                ) : (
-                  <div className="p-2 bg-ash border border-charcoal rounded-inputs text-xs text-smoke font-mono">
-                    Hardware Automatic Gain Control (AGC) enabled.
-                  </div>
-                )}
-              </div>
-
-              {/* Bias-Tee & Direct Sampling */}
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-silver-mist mb-1.5">
-                    Hardware 4.5V Bias-Tee
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDongleConfig({
-                        ...dongleConfig,
-                        bias_tee: dongleConfig.bias_tee === 1 ? 0 : 1,
-                      })
-                    }
-                    className={`w-full py-2 px-3 rounded-inputs border text-xs font-mono transition-colors cursor-pointer ${
-                      dongleConfig.bias_tee === 1
-                        ? 'bg-amber-400/20 border-amber-400 text-amber-300 font-medium'
-                        : 'bg-ash border-charcoal text-silver-mist'
-                    }`}
-                  >
-                    {dongleConfig.bias_tee === 1 ? '● BIAS-TEE ACTIVE (4.5V)' : 'BIAS-TEE OFF'}
-                  </button>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-silver-mist mb-1.5">
-                    Direct Sampling Mode
-                  </label>
-                  <select
-                    value={dongleConfig.direct_sampling ?? 0}
-                    onChange={(e) =>
-                      setDongleConfig({
-                        ...dongleConfig,
-                        direct_sampling: parseInt(e.target.value, 10),
-                      })
-                    }
-                    className="w-full bg-ash border border-slate focus:border-phosphor-green rounded-inputs px-3 py-2 text-xs text-snow outline-none"
-                  >
-                    <option value={0}>Disabled (24 - 1766 MHz)</option>
-                    <option value={1}>I-branch Enabled (HF 0-24 MHz)</option>
-                    <option value={2}>Q-branch Enabled (HF 0-24 MHz)</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Sample Rate & Squelch Buffers */}
-              <div className="grid grid-cols-3 gap-4">
-                <div>
-                  <label htmlFor="dongle-sample-rate" className="block text-xs font-medium text-silver-mist mb-1.5">
-                    Sample Rate
-                  </label>
-                  <select
-                    id="dongle-sample-rate"
-                    value={dongleConfig.sample_rate ?? 2048000}
-                    onChange={(e) =>
-                      setDongleConfig({ ...dongleConfig, sample_rate: parseInt(e.target.value, 10) })
-                    }
-                    className="w-full bg-ash border border-slate focus:border-phosphor-green rounded-inputs px-3 py-2 text-xs text-snow outline-none font-mono"
-                  >
-                    <option value={1024000}>1.024 MS/s</option>
-                    <option value={1800000}>1.800 MS/s</option>
-                    <option value={2048000}>2.048 MS/s (Default)</option>
-                    <option value={2400000}>2.400 MS/s</option>
-                    <option value={2800000}>2.800 MS/s</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-silver-mist mb-1.5">
-                    Pre-Roll Ring Buffer
-                  </label>
-                  <select
-                    value={dongleConfig.pre_roll_ms ?? 500}
-                    onChange={(e) =>
-                      setDongleConfig({ ...dongleConfig, pre_roll_ms: parseInt(e.target.value, 10) })
-                    }
-                    className="w-full bg-ash border border-slate rounded-inputs px-3 py-2 text-xs text-snow outline-none font-mono"
-                  >
-                    <option value={200}>200 ms</option>
-                    <option value={500}>500 ms (Recommended)</option>
-                    <option value={1000}>1000 ms</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-silver-mist mb-1.5">
-                    Squelch Hang Time
-                  </label>
-                  <select
-                    value={dongleConfig.hang_time_ms ?? 800}
-                    onChange={(e) =>
-                      setDongleConfig({ ...dongleConfig, hang_time_ms: parseInt(e.target.value, 10) })
-                    }
-                    className="w-full bg-ash border border-slate rounded-inputs px-3 py-2 text-xs text-snow outline-none font-mono"
-                  >
-                    <option value={500}>500 ms</option>
-                    <option value={800}>800 ms (Standard)</option>
-                    <option value={1500}>1500 ms</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Actions */}
-              <div className="flex items-center justify-between pt-3 border-t border-charcoal">
-                <div className="flex items-center gap-2">
-                  {onRestartDongle && (
                     <button
                       type="button"
-                      disabled={dongleRestarting || dongleSaving}
-                      onClick={handleRestartDongleClick}
-                      className="flex items-center gap-1.5 px-3 py-2 bg-ash hover:bg-slate-700 text-silver-mist hover:text-snow border border-charcoal rounded-pill transition-colors text-xs cursor-pointer disabled:opacity-50"
+                      onClick={refreshDevices}
+                      className="text-[11px] text-nvr-accent hover:underline cursor-pointer flex items-center gap-1 font-mono"
                     >
-                      <RotateCw className={`w-3.5 h-3.5 ${dongleRestarting ? 'animate-spin text-phosphor-green' : ''}`} />
-                      <span>{dongleRestarting ? 'Restarting Device...' : 'Restart Device'}</span>
+                      <span>Rescan Devices</span>
                     </button>
-                  )}
-                  {dongleRestartFeedback && (
-                    <span className="text-xs text-smoke font-mono">
-                      {dongleRestartFeedback}
+                  </div>
+                  <select
+                    id="dongle-device-select"
+                    value={dongleConfig.device_index ?? 0}
+                    onChange={(e) =>
+                      setDongleConfig({ ...dongleConfig, device_index: parseInt(e.target.value, 10) })
+                    }
+                    className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text outline-none"
+                  >
+                    {devices.map((d) => (
+                      <option key={d.index} value={d.index}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[11px] text-nvr-muted mt-1 font-mono">
+                    Real-time RTL-SDR USB enumeration (device index).
+                  </p>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label htmlFor="ppm-input" className="text-xs font-medium text-nvr-text">
+                      Frequency Calibration (PPM Correction)
+                    </label>
+                    <span className="text-xs font-mono text-nvr-accent">
+                      {(dongleConfig.ppm_offset ?? 0) > 0
+                        ? `+${dongleConfig.ppm_offset}`
+                        : dongleConfig.ppm_offset}{' '}
+                      PPM
                     </span>
+                  </div>
+                  <input
+                    id="ppm-input"
+                    type="range"
+                    min="-100"
+                    max="100"
+                    step="1"
+                    value={dongleConfig.ppm_offset ?? 0}
+                    onChange={(e) =>
+                      setDongleConfig({ ...dongleConfig, ppm_offset: parseInt(e.target.value, 10) })
+                    }
+                    className="w-full accent-nvr-accent cursor-pointer"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-xs font-medium text-nvr-text">RF Gain Control &amp; Level</span>
+                    <div className="flex items-center gap-3">
+                      <label className="flex items-center gap-1.5 text-xs text-nvr-muted cursor-pointer">
+                        <input
+                          type="radio"
+                          name="gain_mode"
+                          checked={dongleConfig.gain_mode === 'manual'}
+                          onChange={() => setDongleConfig({ ...dongleConfig, gain_mode: 'manual' })}
+                          className="accent-nvr-accent"
+                        />
+                        <span>Manual</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 text-xs text-nvr-muted cursor-pointer">
+                        <input
+                          type="radio"
+                          name="gain_mode"
+                          checked={dongleConfig.gain_mode === 'auto'}
+                          onChange={() => setDongleConfig({ ...dongleConfig, gain_mode: 'auto' })}
+                          className="accent-nvr-accent"
+                        />
+                        <span>Auto AGC</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  {dongleConfig.gain_mode === 'manual' ? (
+                    <div className="flex items-center gap-3">
+                      <input
+                        type="range"
+                        aria-label="RF Gain Step"
+                        min="0"
+                        max={R820T_GAIN_STEPS.length - 1}
+                        step="1"
+                        value={
+                          R820T_GAIN_STEPS.indexOf(dongleConfig.rf_gain ?? 38.6) >= 0
+                            ? R820T_GAIN_STEPS.indexOf(dongleConfig.rf_gain ?? 38.6)
+                            : 21
+                        }
+                        onChange={(e) => {
+                          const idx = parseInt(e.target.value, 10);
+                          setDongleConfig({ ...dongleConfig, rf_gain: R820T_GAIN_STEPS[idx] });
+                        }}
+                        className="flex-1 accent-nvr-accent cursor-pointer"
+                      />
+                      <span className="font-mono text-xs text-nvr-accent w-16 text-right">
+                        {(dongleConfig.rf_gain ?? 38.6).toFixed(1)} dB
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="p-2 bg-nvr-surface border border-nvr-border rounded-inputs text-xs text-nvr-muted font-mono">
+                      Hardware Automatic Gain Control (AGC) enabled.
+                    </div>
                   )}
                 </div>
 
-                <div className="flex items-center gap-2">
-                  {dongleSaved && (
-                    <span className="text-xs text-phosphor-green flex items-center gap-1.5 font-mono">
-                      <Check className="w-3.5 h-3.5" />
-                      <span>Configuration saved and applied.</span>
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-nvr-text mb-1.5">
+                      Hardware 4.5V Bias-Tee
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDongleConfig({
+                          ...dongleConfig,
+                          bias_tee: dongleConfig.bias_tee === 1 ? 0 : 1,
+                        })
+                      }
+                      className={`w-full py-2 px-3 rounded-inputs border text-xs font-mono transition-colors cursor-pointer ${
+                        dongleConfig.bias_tee === 1
+                          ? 'bg-nvr-warn/20 border-nvr-warn text-nvr-warn font-medium'
+                          : 'bg-nvr-surface border-nvr-border text-nvr-muted'
+                      }`}
+                    >
+                      {dongleConfig.bias_tee === 1 ? 'BIAS-TEE ACTIVE (4.5V)' : 'BIAS-TEE OFF'}
+                    </button>
+                  </div>
+
+                  <div>
+                    <label htmlFor="direct-sampling" className="block text-xs font-medium text-nvr-text mb-1.5">
+                      Direct Sampling Mode
+                    </label>
+                    <select
+                      id="direct-sampling"
+                      value={dongleConfig.direct_sampling ?? 0}
+                      onChange={(e) =>
+                        setDongleConfig({
+                          ...dongleConfig,
+                          direct_sampling: parseInt(e.target.value, 10),
+                        })
+                      }
+                      className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text outline-none"
+                    >
+                      <option value={0}>Disabled (24 - 1766 MHz)</option>
+                      <option value={1}>I-branch Enabled (HF 0-24 MHz)</option>
+                      <option value={2}>Q-branch Enabled (HF 0-24 MHz)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-4">
+                  <div>
+                    <label htmlFor="dongle-sample-rate" className="block text-xs font-medium text-nvr-text mb-1.5">
+                      Sample Rate
+                    </label>
+                    <select
+                      id="dongle-sample-rate"
+                      value={dongleConfig.sample_rate ?? 2048000}
+                      onChange={(e) =>
+                        setDongleConfig({ ...dongleConfig, sample_rate: parseInt(e.target.value, 10) })
+                      }
+                      className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text outline-none font-mono"
+                    >
+                      <option value={1024000}>1.024 MS/s</option>
+                      <option value={1536000}>1.536 MS/s</option>
+                      <option value={2048000}>2.048 MS/s (Default)</option>
+                      <option value={2400000}>2.400 MS/s</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="dongle-pre-roll" className="block text-xs font-medium text-nvr-text mb-1.5">
+                      Pre-Roll Ring Buffer
+                    </label>
+                    <select
+                      id="dongle-pre-roll"
+                      value={dongleConfig.pre_roll_ms ?? 500}
+                      onChange={(e) =>
+                        setDongleConfig({ ...dongleConfig, pre_roll_ms: parseInt(e.target.value, 10) })
+                      }
+                      className="w-full bg-nvr-surface border border-nvr-border rounded-inputs px-3 py-2 text-xs text-nvr-text outline-none font-mono"
+                    >
+                      <option value={200}>200 ms</option>
+                      <option value={500}>500 ms (Recommended)</option>
+                      <option value={1000}>1000 ms</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="dongle-hang-time" className="block text-xs font-medium text-nvr-text mb-1.5">
+                      Squelch Hang Time
+                    </label>
+                    <select
+                      id="dongle-hang-time"
+                      value={dongleConfig.hang_time_ms ?? 800}
+                      onChange={(e) =>
+                        setDongleConfig({ ...dongleConfig, hang_time_ms: parseInt(e.target.value, 10) })
+                      }
+                      className="w-full bg-nvr-surface border border-nvr-border rounded-inputs px-3 py-2 text-xs text-nvr-text outline-none font-mono"
+                    >
+                      <option value={500}>500 ms</option>
+                      <option value={800}>800 ms (Standard)</option>
+                      <option value={1500}>1500 ms</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between pt-3 border-t border-nvr-border">
+                  <div className="flex items-center gap-2">
+                    {onRestartDongle && (
+                      <button
+                        type="button"
+                        disabled={dongleRestarting || dongleSaving}
+                        onClick={handleRestartDongleClick}
+                        className="flex items-center gap-1.5 px-3 py-2 bg-nvr-elevated hover:border-nvr-accent text-nvr-text border border-nvr-border rounded-buttons transition-colors text-xs cursor-pointer disabled:opacity-50"
+                      >
+                        <RotateCw
+                          className={`w-3.5 h-3.5 ${dongleRestarting ? 'animate-spin text-nvr-accent' : ''}`}
+                        />
+                        <span>{dongleRestarting ? 'Restarting Device...' : 'Restart Device'}</span>
+                      </button>
+                    )}
+                    {dongleRestartFeedback && (
+                      <span className="text-xs text-nvr-muted font-mono">{dongleRestartFeedback}</span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {dongleSaved && (
+                      <span className="text-xs text-nvr-ok flex items-center gap-1.5 font-mono">
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Configuration saved and applied.</span>
+                      </span>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={dongleSaving || dongleRestarting}
+                      className="flex items-center gap-2 px-4 py-2 bg-nvr-accent text-white font-medium rounded-buttons hover:opacity-90 transition-opacity text-xs cursor-pointer ml-auto"
+                    >
+                      <Save className="w-4 h-4" />
+                      <span>{dongleSaving ? 'Applying...' : 'Apply & Reconfigure Dongle'}</span>
+                    </button>
+                  </div>
+                </div>
+              </form>
+            )}
+
+            {/* TAB 2: CHANNELS (1..3 Frequencies per Preset) */}
+            {activeTab === 'channels' && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-medium text-nvr-text">Radio Channel Presets</h3>
+                    <p className="text-xs text-nvr-muted">
+                      Manage 1–3 simultaneous frequencies per channel within RTL-SDR usable bandwidth.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingPreset(null);
+                      setShowAddPreset(!showAddPreset);
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-nvr-surface border border-nvr-border hover:border-nvr-accent text-nvr-text rounded-buttons text-xs transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-nvr-accent" />
+                    <span>Add New Channel</span>
+                  </button>
+                </div>
+
+                {showAddPreset && (
+                  <ChannelEditorForm
+                    title="Add Channel Preset"
+                    submitLabel="Save Channel"
+                    sampleRate={activeSampleRate}
+                    onCancel={() => setShowAddPreset(false)}
+                    onSubmit={({ name, category, frequencies }) => {
+                      onSavePreset?.({
+                        name,
+                        category,
+                        frequencies,
+                        frequency_hz: frequencies[0].frequency_hz,
+                        modulation: frequencies[0].modulation,
+                        squelch_threshold: frequencies[0].squelch_threshold ?? -42.0,
+                      });
+                      setShowAddPreset(false);
+                    }}
+                  />
+                )}
+
+                {editingPreset && (
+                  <ChannelEditorForm
+                    key={String(editingPreset.id)}
+                    title={`Edit Channel Preset: ${editingPreset.name}`}
+                    submitLabel="Update Channel"
+                    initialName={editingPreset.name}
+                    initialCategory={editingPreset.category || 'General'}
+                    initialFreqs={getPresetSubChannels(editingPreset).map((ch) => ({
+                      name: ch.name || '',
+                      frequencyMHz: formatFreqMHz(ch.frequency_hz),
+                      modulation: ch.modulation || 'AM',
+                      squelch_threshold: ch.squelch_threshold ?? -42.0,
+                    }))}
+                    sampleRate={activeSampleRate}
+                    onCancel={() => setEditingPreset(null)}
+                    onSubmit={({ name, category, frequencies }) => {
+                      onSavePreset?.({
+                        id: editingPreset.id,
+                        name,
+                        category,
+                        frequencies,
+                        frequency_hz: frequencies[0].frequency_hz,
+                        modulation: frequencies[0].modulation,
+                        squelch_threshold: frequencies[0].squelch_threshold ?? -42.0,
+                      });
+                      setEditingPreset(null);
+                    }}
+                  />
+                )}
+
+                {/* High-Density NVR Presets Table */}
+                <div className="border border-nvr-border rounded-inputs overflow-hidden bg-nvr-surface">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-nvr-elevated text-nvr-muted font-mono text-[11px] border-b border-nvr-border">
+                      <tr>
+                        <th className="py-2 px-3">Name</th>
+                        <th className="py-2 px-3">Frequencies (MHz)</th>
+                        <th className="py-2 px-3">Category</th>
+                        <th className="py-2 px-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-nvr-border font-mono">
+                      {presets.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="py-4 text-center text-nvr-muted font-sans">
+                            No presets configured.
+                          </td>
+                        </tr>
+                      ) : (
+                        presets.map((p) => {
+                          const subList = getPresetSubChannels(p);
+                          return (
+                            <tr key={String(p.id ?? p.name)} className="hover:bg-nvr-elevated/60">
+                              <td className="py-2 px-3 text-nvr-text font-sans font-medium">{p.name}</td>
+                              <td className="py-2 px-3 text-nvr-text">
+                                <div className="flex flex-wrap gap-1">
+                                  {subList.map((ch, i) => (
+                                    <span
+                                      key={i}
+                                      className="px-1.5 py-0.5 rounded bg-nvr-bg border border-nvr-border text-[10px]"
+                                    >
+                                      {formatFreqMHz(ch.frequency_hz)} {ch.modulation}
+                                    </span>
+                                  ))}
+                                </div>
+                              </td>
+                              <td className="py-2 px-3">
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-nvr-bg text-nvr-muted border border-nvr-border font-sans">
+                                  {p.category || 'General'}
+                                </span>
+                              </td>
+                              <td className="py-2 px-3 text-right whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setShowAddPreset(false);
+                                    setEditingPreset(p);
+                                  }}
+                                  className="text-nvr-muted hover:text-nvr-accent p-1 transition-colors cursor-pointer mr-1"
+                                  title="Edit Channel"
+                                  aria-label={`Edit ${p.name}`}
+                                >
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                </button>
+                                {onDeletePreset && p.id !== undefined && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onDeletePreset(p.id)}
+                                    className="text-nvr-muted hover:text-nvr-rec p-1 transition-colors cursor-pointer"
+                                    title="Delete Channel"
+                                    aria-label={`Delete ${p.name}`}
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 3: WATERFALL (NovaSDR RF Waterfall Engine) */}
+            {activeTab === 'waterfall' && (
+              <form onSubmit={handleSaveWaterfallSubmit} className="space-y-4">
+                <div>
+                  <h3 className="text-sm font-medium text-nvr-text">RF Waterfall Engine</h3>
+                  <p className="text-xs text-nvr-muted">
+                    Configure server-side FFT PSD processing and default colormap scaling.
+                  </p>
+                </div>
+
+                {waterfallError && (
+                  <div
+                    role="alert"
+                    className="flex items-center gap-2 p-2.5 rounded-inputs bg-nvr-rec/10 border border-nvr-rec/40 text-nvr-rec text-xs font-mono"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{waterfallError}</span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label htmlFor="wf-fft-size" className="block text-xs font-medium text-nvr-text mb-1.5">
+                      FFT Size
+                    </label>
+                    <select
+                      id="wf-fft-size"
+                      aria-label="FFT Size"
+                      value={waterfallSettings.waterfall_fft_size}
+                      onChange={(e) =>
+                        setWaterfallSettings({
+                          ...waterfallSettings,
+                          waterfall_fft_size: parseInt(e.target.value, 10),
+                        })
+                      }
+                      className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text font-mono outline-none"
+                    >
+                      <option value={4096}>4096</option>
+                      <option value={8192}>8192</option>
+                      <option value={16384}>16384 (Default)</option>
+                      <option value={32768}>32768</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="wf-width" className="block text-xs font-medium text-nvr-text mb-1.5">
+                      Waterfall Width (Bins)
+                    </label>
+                    <select
+                      id="wf-width"
+                      aria-label="Waterfall Width"
+                      value={waterfallSettings.waterfall_size}
+                      onChange={(e) =>
+                        setWaterfallSettings({
+                          ...waterfallSettings,
+                          waterfall_size: parseInt(e.target.value, 10),
+                        })
+                      }
+                      className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text font-mono outline-none"
+                    >
+                      <option value={512}>512</option>
+                      <option value={1024}>1024 (Default)</option>
+                      <option value={2048}>2048</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="wf-compression" className="block text-xs font-medium text-nvr-text mb-1.5">
+                      Compression
+                    </label>
+                    <select
+                      id="wf-compression"
+                      aria-label="Compression"
+                      value={waterfallSettings.waterfall_compression}
+                      onChange={(e) =>
+                        setWaterfallSettings({
+                          ...waterfallSettings,
+                          waterfall_compression: e.target.value as 'zstd' | 'none',
+                        })
+                      }
+                      className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text font-mono outline-none"
+                    >
+                      <option value="zstd">Zstandard (zstd)</option>
+                      <option value="none">Uncompressed (none)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label htmlFor="wf-colormap-select" className="block text-xs font-medium text-nvr-text mb-1.5">
+                      Default Colormap
+                    </label>
+                    <select
+                      id="wf-colormap-select"
+                      aria-label="Colormap"
+                      value={waterfallSettings.waterfall_colormap}
+                      onChange={(e) =>
+                        setWaterfallSettings({
+                          ...waterfallSettings,
+                          waterfall_colormap: e.target.value,
+                        })
+                      }
+                      className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text font-mono outline-none"
+                    >
+                      {WATERFALL_COLORMAPS.map((cmap) => (
+                        <option key={cmap} value={cmap}>
+                          {cmap}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="wf-fps-select" className="block text-xs font-medium text-nvr-text mb-1.5">
+                      Target FPS
+                    </label>
+                    <select
+                      id="wf-fps-select"
+                      aria-label="Target FPS"
+                      value={waterfallSettings.waterfall_fps}
+                      onChange={(e) =>
+                        setWaterfallSettings({
+                          ...waterfallSettings,
+                          waterfall_fps: parseInt(e.target.value, 10),
+                        })
+                      }
+                      className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text font-mono outline-none"
+                    >
+                      <option value={10}>10 FPS</option>
+                      <option value={20}>20 FPS (Default)</option>
+                      <option value={30}>30 FPS</option>
+                      <option value={60}>60 FPS</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label htmlFor="wf-brightness" className="text-xs font-medium text-nvr-text">
+                      Brightness Offset
+                    </label>
+                    <span className="text-xs font-mono text-nvr-accent">
+                      {waterfallSettings.waterfall_brightness_offset} dB
                     </span>
+                  </div>
+                  <input
+                    id="wf-brightness"
+                    type="range"
+                    min="-40"
+                    max="40"
+                    step="1"
+                    value={waterfallSettings.waterfall_brightness_offset}
+                    onChange={(e) =>
+                      setWaterfallSettings({
+                        ...waterfallSettings,
+                        waterfall_brightness_offset: parseInt(e.target.value, 10),
+                      })
+                    }
+                    className="w-full accent-nvr-accent cursor-pointer"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
+                  <div>
+                    <label htmlFor="wf-min-db" className="block text-xs font-medium text-nvr-text mb-1.5">
+                      Min dB Floor
+                    </label>
+                    <input
+                      id="wf-min-db"
+                      type="number"
+                      aria-label="Min dB Floor"
+                      value={waterfallSettings.waterfall_min_db}
+                      onChange={(e) =>
+                        setWaterfallSettings({
+                          ...waterfallSettings,
+                          waterfall_min_db: parseFloat(e.target.value) || -105,
+                        })
+                      }
+                      className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text font-mono outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="wf-max-db" className="block text-xs font-medium text-nvr-text mb-1.5">
+                      Max dB Ceiling
+                    </label>
+                    <input
+                      id="wf-max-db"
+                      type="number"
+                      aria-label="Max dB Ceiling"
+                      value={waterfallSettings.waterfall_max_db}
+                      onChange={(e) =>
+                        setWaterfallSettings({
+                          ...waterfallSettings,
+                          waterfall_max_db: parseFloat(e.target.value) ?? -15,
+                        })
+                      }
+                      className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text font-mono outline-none"
+                    />
+                  </div>
+
+                  <label className="flex items-center gap-2 bg-nvr-surface border border-nvr-border rounded-inputs px-3 py-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      aria-label="Auto Range"
+                      checked={waterfallSettings.waterfall_auto_range}
+                      onChange={(e) =>
+                        setWaterfallSettings({
+                          ...waterfallSettings,
+                          waterfall_auto_range: e.target.checked,
+                        })
+                      }
+                      className="accent-nvr-accent"
+                    />
+                    <span className="text-xs text-nvr-text font-medium">Auto Range</span>
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-between pt-3 border-t border-nvr-border">
+                  {waterfallSaved ? (
+                    <span className="text-xs text-nvr-ok flex items-center gap-1.5 font-mono">
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Waterfall settings saved.</span>
+                    </span>
+                  ) : (
+                    <span />
                   )}
 
                   <button
                     type="submit"
-                    disabled={dongleSaving || dongleRestarting}
-                    className="flex items-center gap-2 px-4 py-2 bg-phosphor-green text-obsidian font-medium rounded-pill hover:bg-mint-pulse transition-colors text-xs cursor-pointer ml-auto"
+                    disabled={waterfallSaving}
+                    className="flex items-center gap-2 px-4 py-2 bg-nvr-accent text-white font-medium rounded-buttons hover:opacity-90 transition-opacity text-xs cursor-pointer"
                   >
                     <Save className="w-4 h-4" />
-                    <span>{dongleSaving ? 'Applying...' : 'Apply & Reconfigure Dongle'}</span>
+                    <span>{waterfallSaving ? 'Saving...' : 'Save Waterfall Settings'}</span>
                   </button>
                 </div>
-              </div>
-            </form>
-          )}
+              </form>
+            )}
 
-          {/* TAB 2: CHANNELS */}
-          {activeTab === 'channels' && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
+            {/* TAB 4: RECORDING SETUP */}
+            {activeTab === 'recording' && (
+              <form onSubmit={handleSaveRecordingSubmit} className="space-y-5">
+                <div className="bg-nvr-surface border border-nvr-border rounded-cards p-4 space-y-2 font-mono">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-nvr-text flex items-center gap-1.5 font-sans font-medium">
+                      <Clock className="w-3.5 h-3.5 text-nvr-accent" />
+                      <span>Host / Server Time</span>
+                    </span>
+                    <span className="text-nvr-accent font-semibold">
+                      {serverTimeData?.server_time_formatted || 'Synchronizing...'}{' '}
+                      {serverTimeData?.tz_abbreviation || ''}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-nvr-muted">
+                    <span>Active Timezone: {serverTimeData?.timezone || 'Auto-detecting'}</span>
+                    <span>Offset: {serverTimeData?.utc_offset_str || 'UTC'}</span>
+                  </div>
+                </div>
+
                 <div>
-                  <h3 className="text-sm font-medium text-snow">Radio Channel Presets</h3>
-                  <p className="text-xs text-smoke">Manage saved radio frequencies and modulation presets.</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowAddPreset(!showAddPreset)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 bg-ash border border-charcoal hover:border-slate text-silver-mist hover:text-snow rounded-pill text-xs transition-colors cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5 text-phosphor-green" />
-                  <span>Add New Channel</span>
-                </button>
-              </div>
-
-              {/* Add New Channel Form */}
-              {showAddPreset && (
-                <form onSubmit={handleAddChannelSubmit} className="bg-ash border border-charcoal rounded-cards p-4 space-y-3">
-                  <div className="text-xs font-semibold text-snow">Add Channel Preset</div>
-
-                  {presetError && (
-                    <div
-                      className="flex items-center gap-2 p-2.5 rounded-inputs bg-red-950/40 border border-red-500/50 text-red-400 text-xs font-mono"
-                      role="alert"
-                    >
-                      <AlertCircle className="w-4 h-4 flex-shrink-0 text-red-400" />
-                      <span>{presetError}</span>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] text-silver-mist mb-1">Channel Name</label>
-                      <input
-                        type="text"
-                        required
-                        value={presetForm.name}
-                        onChange={(e) => setPresetForm({ ...presetForm, name: e.target.value })}
-                        placeholder="e.g. Tower 1"
-                        className="w-full bg-obsidian border border-slate focus:border-phosphor-green rounded-inputs px-2.5 py-1.5 text-xs text-snow outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] text-silver-mist mb-1">Frequency (MHz)</label>
-                      <input
-                        type="number"
-                        step="0.001"
-                        required
-                        value={presetForm.frequencyMHz}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setPresetForm({ ...presetForm, frequencyMHz: val });
-                          const err = validateFrequency(parseFloat(val), presetForm.category);
-                          setPresetError(err);
-                        }}
-                        className={`w-full bg-obsidian border ${
-                          presetError ? 'border-red-500' : 'border-slate focus:border-phosphor-green'
-                        } rounded-inputs px-2.5 py-1.5 text-xs text-snow font-mono outline-none`}
-                      />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-[11px] text-silver-mist mb-1">Modulation</label>
-                      <select
-                        value={presetForm.modulation}
-                        onChange={(e) => setPresetForm({ ...presetForm, modulation: e.target.value })}
-                        className="w-full bg-obsidian border border-slate rounded-inputs px-2.5 py-1.5 text-xs text-snow outline-none"
-                      >
-                        <option value="AM">AM</option>
-                        <option value="NFM">NFM</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] text-silver-mist mb-1">Category</label>
-                      <select
-                        value={presetForm.category}
-                        onChange={(e) => {
-                          const cat = e.target.value;
-                          setPresetForm({ ...presetForm, category: cat });
-                          const err = validateFrequency(parseFloat(presetForm.frequencyMHz), cat);
-                          setPresetError(err);
-                        }}
-                        className="w-full bg-obsidian border border-slate rounded-inputs px-2.5 py-1.5 text-xs text-snow outline-none"
-                      >
-                        <option value="Airband">Airband</option>
-                        <option value="Marine">Marine</option>
-                        <option value="Ham">Ham</option>
-                        <option value="General">General</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] text-silver-mist mb-1">Squelch Threshold</label>
-                      <input
-                        type="number"
-                        step="1"
-                        value={presetForm.squelch_threshold}
-                        onChange={(e) =>
-                          setPresetForm({
-                            ...presetForm,
-                            squelch_threshold: parseFloat(e.target.value) || -42,
-                          })
-                        }
-                        className="w-full bg-obsidian border border-slate rounded-inputs px-2.5 py-1.5 text-xs text-snow font-mono outline-none"
-                      />
-                    </div>
-                  </div>
-                  <div className="flex justify-end gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setShowAddPreset(false)}
-                      className="px-3 py-1.5 text-xs text-smoke hover:text-snow"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      className="px-3.5 py-1.5 text-xs bg-phosphor-green text-obsidian font-medium rounded-pill hover:bg-mint-pulse transition-colors"
-                    >
-                      Save Channel
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              {/* Edit Channel Form */}
-              {editingPreset && (
-                <form onSubmit={handleEditChannelSubmit} className="bg-ash border border-phosphor-green/40 rounded-cards p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="text-xs font-semibold text-snow flex items-center gap-1.5">
-                      <Edit2 className="w-3.5 h-3.5 text-phosphor-green" />
-                      <span>Edit Channel Preset: {editingPreset.name}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setEditingPreset(null)}
-                      className="text-smoke hover:text-snow p-0.5"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  {editPresetError && (
-                    <div
-                      className="flex items-center gap-2 p-2.5 rounded-inputs bg-red-950/40 border border-red-500/50 text-red-400 text-xs font-mono"
-                      role="alert"
-                    >
-                      <AlertCircle className="w-4 h-4 flex-shrink-0 text-red-400" />
-                      <span>{editPresetError}</span>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] text-silver-mist mb-1">Channel Name</label>
-                      <input
-                        type="text"
-                        required
-                        value={editPresetForm.name}
-                        onChange={(e) => setEditPresetForm({ ...editPresetForm, name: e.target.value })}
-                        className="w-full bg-obsidian border border-slate focus:border-phosphor-green rounded-inputs px-2.5 py-1.5 text-xs text-snow outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] text-silver-mist mb-1">Frequency (MHz)</label>
-                      <input
-                        type="number"
-                        step="0.001"
-                        required
-                        value={editPresetForm.frequencyMHz}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setEditPresetForm({ ...editPresetForm, frequencyMHz: val });
-                          const err = validateFrequency(parseFloat(val), editPresetForm.category);
-                          setEditPresetError(err);
-                        }}
-                        className={`w-full bg-obsidian border ${
-                          editPresetError ? 'border-red-500' : 'border-slate focus:border-phosphor-green'
-                        } rounded-inputs px-2.5 py-1.5 text-xs text-snow font-mono outline-none`}
-                      />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-[11px] text-silver-mist mb-1">Modulation</label>
-                      <select
-                        value={editPresetForm.modulation}
-                        onChange={(e) => setEditPresetForm({ ...editPresetForm, modulation: e.target.value })}
-                        className="w-full bg-obsidian border border-slate rounded-inputs px-2.5 py-1.5 text-xs text-snow outline-none"
-                      >
-                        <option value="AM">AM</option>
-                        <option value="NFM">NFM</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] text-silver-mist mb-1">Category</label>
-                      <select
-                        value={editPresetForm.category}
-                        onChange={(e) => {
-                          const cat = e.target.value;
-                          setEditPresetForm({ ...editPresetForm, category: cat });
-                          const err = validateFrequency(parseFloat(editPresetForm.frequencyMHz), cat);
-                          setEditPresetError(err);
-                        }}
-                        className="w-full bg-obsidian border border-slate rounded-inputs px-2.5 py-1.5 text-xs text-snow outline-none"
-                      >
-                        <option value="Airband">Airband</option>
-                        <option value="Marine">Marine</option>
-                        <option value="Ham">Ham</option>
-                        <option value="General">General</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] text-silver-mist mb-1">Squelch Threshold</label>
-                      <input
-                        type="number"
-                        step="1"
-                        value={editPresetForm.squelch_threshold}
-                        onChange={(e) =>
-                          setEditPresetForm({
-                            ...editPresetForm,
-                            squelch_threshold: parseFloat(e.target.value) || -42,
-                          })
-                        }
-                        className="w-full bg-obsidian border border-slate rounded-inputs px-2.5 py-1.5 text-xs text-snow font-mono outline-none"
-                      />
-                    </div>
-                  </div>
-                  <div className="flex justify-end gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setEditingPreset(null)}
-                      className="px-3 py-1.5 text-xs text-smoke hover:text-snow cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      className="px-3.5 py-1.5 text-xs bg-phosphor-green text-obsidian font-medium rounded-pill hover:bg-mint-pulse transition-colors cursor-pointer"
-                    >
-                      Update Channel
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              {/* Presets Table */}
-              <div className="border border-charcoal rounded-inputs overflow-hidden">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-ash text-smoke font-mono text-[11px] border-b border-charcoal">
-                    <tr>
-                      <th className="py-2.5 px-3">Name</th>
-                      <th className="py-2.5 px-3">Frequency</th>
-                      <th className="py-2.5 px-3">Mode</th>
-                      <th className="py-2.5 px-3">Category</th>
-                      <th className="py-2.5 px-3 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-charcoal font-mono">
-                    {presets.length === 0 ? (
-                      <tr>
-                        <td colSpan={5} className="py-4 text-center text-smoke">
-                          No presets configured.
-                        </td>
-                      </tr>
-                    ) : (
-                      presets.map((p) => (
-                        <tr key={p.id ?? p.name} className="hover:bg-ash/40">
-                          <td className="py-2.5 px-3 text-snow font-sans font-medium">{p.name}</td>
-                          <td className="py-2.5 px-3 text-silver-mist">
-                            {(p.frequency_hz / 1e6).toFixed(3)} MHz
-                          </td>
-                          <td className="py-2.5 px-3 text-silver-mist">{p.modulation}</td>
-                          <td className="py-2.5 px-3">
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-ash text-smoke border border-charcoal font-sans">
-                              {p.category || 'General'}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-3 text-right">
-                            <button
-                              type="button"
-                              onClick={() => handleStartEditPreset(p)}
-                              className="text-smoke hover:text-phosphor-green p-1 transition-colors cursor-pointer mr-1"
-                              title="Edit Channel"
-                              aria-label={`Edit ${p.name}`}
-                            >
-                              <Edit2 className="w-3.5 h-3.5" />
-                            </button>
-                            {onDeletePreset && p.id && (
-                              <button
-                                type="button"
-                                onClick={() => onDeletePreset(p.id!)}
-                                className="text-smoke hover:text-red-400 p-1 transition-colors cursor-pointer"
-                                title="Delete Channel"
-                                aria-label={`Delete ${p.name}`}
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {/* TAB: RECORDING SETUP */}
-          {activeTab === 'recording' && (
-            <form onSubmit={handleSaveRecordingSubmit} className="space-y-5">
-              {/* Server Time & Timezone Status Card */}
-              <div className="bg-ash border border-charcoal rounded-cards p-4 space-y-2 font-mono">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-silver-mist flex items-center gap-1.5 font-sans font-medium">
-                    <Clock className="w-3.5 h-3.5 text-phosphor-green" />
-                    <span>Host / Server Time</span>
-                  </span>
-                  <span className="text-phosphor-green font-semibold">
-                    {serverTimeData?.server_time_formatted || 'Synchronizing...'} {serverTimeData?.tz_abbreviation || ''}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-[11px] text-smoke">
-                  <span>Active Timezone: {serverTimeData?.timezone || 'Auto-detecting'}</span>
-                  <span>Offset: {serverTimeData?.utc_offset_str || 'UTC'}</span>
-                </div>
-              </div>
-
-              {/* Server Timezone Selection */}
-              <div>
-                <label htmlFor="server-timezone" className="block text-xs font-medium text-silver-mist mb-1.5">
-                  Server Timezone
-                </label>
-                <select
-                  id="server-timezone"
-                  value={recordingSettings.server_timezone}
-                  onChange={(e) =>
-                    setRecordingSettings({ ...recordingSettings, server_timezone: e.target.value })
-                  }
-                  className="w-full bg-ash border border-slate focus:border-phosphor-green rounded-inputs px-3 py-2 text-xs text-snow outline-none font-mono"
-                >
-                  <option value="auto">auto (Auto-detect host system: {serverTimeData?.timezone || 'Host OS'})</option>
-                  <option value="Asia/Jayapura">Asia/Jayapura (WIT · UTC+09:00 · Papua, Maluku)</option>
-                  <option value="Asia/Makassar">Asia/Makassar (WITA · UTC+08:00 · Bali, Sulawesi)</option>
-                  <option value="Asia/Jakarta">Asia/Jakarta (WIB · UTC+07:00 · Jawa, Sumatera)</option>
-                  <option value="UTC">UTC (Coordinated Universal Time)</option>
-                  <option value="Asia/Singapore">Asia/Singapore (SGT · UTC+08:00)</option>
-                  <option value="Asia/Bangkok">Asia/Bangkok (ICT · UTC+07:00)</option>
-                  <option value="Asia/Tokyo">Asia/Tokyo (JST · UTC+09:00)</option>
-                  <option value="Australia/Sydney">Australia/Sydney (AEST · UTC+10:00)</option>
-                  <option value="Europe/London">Europe/London (GMT/BST)</option>
-                  <option value="America/New_York">America/New_York (EST/EDT)</option>
-                </select>
-                <p className="text-[11px] text-smoke mt-1 font-mono">
-                  All recording folders (YYYY-MM-DD), timeline scrubber hours, and call logs will align with this timezone.
-                </p>
-              </div>
-
-              {/* Minimum Speech Duration */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label htmlFor="min-speech-duration" className="text-xs font-medium text-silver-mist">
-                    Minimum Speech Duration
+                  <label htmlFor="server-timezone" className="block text-xs font-medium text-nvr-text mb-1.5">
+                    Server Timezone
                   </label>
-                  <span className="text-xs font-mono text-phosphor-green font-semibold">
-                    {recordingSettings.min_speech_duration_ms} ms ({ (recordingSettings.min_speech_duration_ms / 1000).toFixed(2) }s)
-                  </span>
+                  <select
+                    id="server-timezone"
+                    value={recordingSettings.server_timezone}
+                    onChange={(e) =>
+                      setRecordingSettings({ ...recordingSettings, server_timezone: e.target.value })
+                    }
+                    className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text outline-none font-mono"
+                  >
+                    <option value="auto">
+                      auto (Auto-detect host system: {serverTimeData?.timezone || 'Host OS'})
+                    </option>
+                    <option value="Asia/Jayapura">Asia/Jayapura (WIT · UTC+09:00)</option>
+                    <option value="Asia/Makassar">Asia/Makassar (WITA · UTC+08:00)</option>
+                    <option value="Asia/Jakarta">Asia/Jakarta (WIB · UTC+07:00)</option>
+                    <option value="UTC">UTC (Coordinated Universal Time)</option>
+                    <option value="Asia/Singapore">Asia/Singapore (SGT · UTC+08:00)</option>
+                    <option value="Asia/Bangkok">Asia/Bangkok (ICT · UTC+07:00)</option>
+                    <option value="Asia/Tokyo">Asia/Tokyo (JST · UTC+09:00)</option>
+                    <option value="Australia/Sydney">Australia/Sydney (AEST · UTC+10:00)</option>
+                    <option value="Europe/London">Europe/London (GMT/BST)</option>
+                    <option value="America/New_York">America/New_York (EST/EDT)</option>
+                  </select>
                 </div>
-                {/* Quick Preset Buttons */}
-                <div className="flex items-center gap-2 mb-2">
-                  {[150, 200, 300, 500, 1000].map((ms) => (
-                    <button
-                      key={ms}
-                      type="button"
-                      onClick={() =>
-                        setRecordingSettings({ ...recordingSettings, min_speech_duration_ms: ms })
-                      }
-                      className={`px-2.5 py-1 rounded text-[11px] font-mono transition-colors cursor-pointer border ${
-                        recordingSettings.min_speech_duration_ms === ms
-                          ? 'bg-phosphor-green/20 border-phosphor-green text-phosphor-green font-medium'
-                          : 'bg-ash border-charcoal text-silver-mist hover:text-snow'
-                      }`}
-                    >
-                      {ms}ms {ms === 200 ? '(Recommended)' : ''}
-                    </button>
-                  ))}
-                </div>
-                <input
-                  id="min-speech-duration"
-                  type="range"
-                  min="50"
-                  max="2000"
-                  step="50"
-                  value={recordingSettings.min_speech_duration_ms}
-                  onChange={(e) =>
-                    setRecordingSettings({
-                      ...recordingSettings,
-                      min_speech_duration_ms: parseInt(e.target.value, 10),
-                    })
-                  }
-                  className="w-full accent-phosphor-green cursor-pointer"
-                />
-                <p className="text-[11px] text-smoke mt-1 font-mono">
-                  Audio bursts shorter than this threshold will be discarded as noise pops or false squelch clicks.
-                </p>
-              </div>
 
-              {/* Squelch Tail Suppression */}
-              <div className="bg-ash border border-charcoal rounded-cards p-3.5 flex items-start gap-3">
-                <input
-                  id="squelch-tail-suppress"
-                  type="checkbox"
-                  checked={recordingSettings.enable_squelch_tail_suppression}
-                  onChange={(e) =>
-                    setRecordingSettings({
-                      ...recordingSettings,
-                      enable_squelch_tail_suppression: e.target.checked,
-                    })
-                  }
-                  className="mt-0.5 accent-phosphor-green cursor-pointer w-4 h-4 rounded"
-                />
                 <div>
-                  <label htmlFor="squelch-tail-suppress" className="text-xs font-medium text-snow cursor-pointer block">
-                    Enable Squelch Tail & Pop Suppression
-                  </label>
-                  <p className="text-[11px] text-smoke mt-0.5 font-mono">
-                    Filters out sudden squelch hiss bursts and PTT unkey click pops when speech stops.
-                  </p>
-                </div>
-              </div>
-
-              {/* Pre-Roll Buffer */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label htmlFor="rec-pre-roll" className="text-xs font-medium text-silver-mist">
-                    Pre-Roll Ring Buffer
-                  </label>
-                  <span className="text-xs font-mono text-phosphor-green font-semibold">
-                    {recordingSettings.pre_roll_ms} ms
-                  </span>
-                </div>
-                <input
-                  id="rec-pre-roll"
-                  type="range"
-                  min="100"
-                  max="2000"
-                  step="50"
-                  value={recordingSettings.pre_roll_ms}
-                  onChange={(e) =>
-                    setRecordingSettings({
-                      ...recordingSettings,
-                      pre_roll_ms: parseInt(e.target.value, 10),
-                    })
-                  }
-                  className="w-full accent-phosphor-green cursor-pointer"
-                />
-                <p className="text-[11px] text-smoke mt-1 font-mono">
-                  Audio continuously kept in circular memory prior to squelch opening to prevent initial syllable cutoff.
-                </p>
-              </div>
-
-              {/* Hang Time */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label htmlFor="rec-hang-time" className="text-xs font-medium text-silver-mist">
-                    Hang Time (Silence Delay)
-                  </label>
-                  <span className="text-xs font-mono text-phosphor-green font-semibold">
-                    {recordingSettings.hang_time_ms} ms
-                  </span>
-                </div>
-                <input
-                  id="rec-hang-time"
-                  type="range"
-                  min="200"
-                  max="3000"
-                  step="100"
-                  value={recordingSettings.hang_time_ms}
-                  onChange={(e) =>
-                    setRecordingSettings({
-                      ...recordingSettings,
-                      hang_time_ms: parseInt(e.target.value, 10),
-                    })
-                  }
-                  className="w-full accent-phosphor-green cursor-pointer"
-                />
-                <p className="text-[11px] text-smoke mt-1 font-mono">
-                  Duration to keep recording after signal drops below squelch so natural speech pauses do not split calls.
-                </p>
-              </div>
-
-              {/* Max Transmission Duration */}
-              <div>
-                <label htmlFor="max-transmission" className="block text-xs font-medium text-silver-mist mb-1.5">
-                  Maximum Transmission Duration
-                </label>
-                <select
-                  id="max-transmission"
-                  value={recordingSettings.max_transmission_sec}
-                  onChange={(e) =>
-                    setRecordingSettings({
-                      ...recordingSettings,
-                      max_transmission_sec: parseInt(e.target.value, 10),
-                    })
-                  }
-                  className="w-full bg-ash border border-slate focus:border-phosphor-green rounded-inputs px-3 py-2 text-xs text-snow outline-none font-mono"
-                >
-                  <option value={30}>30 Seconds</option>
-                  <option value={60}>1 Minute (60s)</option>
-                  <option value={120}>2 Minutes (120s)</option>
-                  <option value={300}>5 Minutes (300s - Default)</option>
-                  <option value={600}>10 Minutes (600s)</option>
-                  <option value={1800}>30 Minutes (1800s)</option>
-                </select>
-                <p className="text-[11px] text-smoke mt-1 font-mono">
-                  Caps continuous recordings into individual files if carrier lock occurs or a channel is stuck.
-                </p>
-              </div>
-
-              {/* Actions */}
-              <div className="flex items-center justify-between pt-3 border-t border-charcoal">
-                {recordingSaved && (
-                  <span className="text-xs text-phosphor-green flex items-center gap-1.5 font-mono">
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Recording settings saved and applied to receiver.</span>
-                  </span>
-                )}
-                {!recordingSaved && <span />}
-
-                <button
-                  type="submit"
-                  disabled={recordingSaving}
-                  className="flex items-center gap-2 px-4 py-2 bg-phosphor-green text-obsidian font-medium rounded-pill hover:bg-mint-pulse transition-colors text-xs cursor-pointer ml-auto"
-                >
-                  <Save className="w-4 h-4" />
-                  <span>{recordingSaving ? 'Saving...' : 'Save Recording Setup'}</span>
-                </button>
-              </div>
-            </form>
-          )}
-
-          {/* TAB 3: STORAGE */}
-          {activeTab === 'storage' && (
-            <form onSubmit={handleSaveStorageSubmit} className="space-y-5">
-              {/* Storage Stats Bar */}
-              <div className="bg-ash border border-charcoal rounded-cards p-4 space-y-2">
-                <div className="flex items-center justify-between text-xs font-mono">
-                  <span className="text-silver-mist">Current Storage Status</span>
-                  <span className="text-snow">
-                    {diskUsedGB.toFixed(1)} GB / {diskTotalGB.toFixed(1)} GB ({diskPercent}%)
-                  </span>
-                </div>
-                <div className="w-full h-2 bg-obsidian rounded-full overflow-hidden border border-charcoal">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${
-                      diskPercent > 90
-                        ? 'bg-red-400'
-                        : diskPercent > 75
-                        ? 'bg-amber-400'
-                        : 'bg-phosphor-green'
-                    }`}
-                    style={{ width: `${diskPercent}%` }}
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label htmlFor="min-speech-duration" className="text-xs font-medium text-nvr-text">
+                      Minimum Speech Duration
+                    </label>
+                    <span className="text-xs font-mono text-nvr-accent font-semibold">
+                      {recordingSettings.min_speech_duration_ms} ms (
+                      {(recordingSettings.min_speech_duration_ms / 1000).toFixed(2)}s)
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 mb-2">
+                    {[150, 200, 300, 500, 1000].map((ms) => (
+                      <button
+                        key={ms}
+                        type="button"
+                        onClick={() =>
+                          setRecordingSettings({ ...recordingSettings, min_speech_duration_ms: ms })
+                        }
+                        className={`px-2.5 py-1 rounded-buttons text-[11px] font-mono transition-colors cursor-pointer border ${
+                          recordingSettings.min_speech_duration_ms === ms
+                            ? 'bg-nvr-accent/20 border-nvr-accent text-nvr-accent font-medium'
+                            : 'bg-nvr-surface border-nvr-border text-nvr-muted hover:text-nvr-text'
+                        }`}
+                      >
+                        {ms}ms {ms === 200 ? '(Recommended)' : ''}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    id="min-speech-duration"
+                    type="range"
+                    min="50"
+                    max="2000"
+                    step="50"
+                    value={recordingSettings.min_speech_duration_ms}
+                    onChange={(e) =>
+                      setRecordingSettings({
+                        ...recordingSettings,
+                        min_speech_duration_ms: parseInt(e.target.value, 10),
+                      })
+                    }
+                    className="w-full accent-nvr-accent cursor-pointer"
                   />
                 </div>
-              </div>
 
-              {/* Retention Days */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label htmlFor="retention-days" className="text-xs font-medium text-silver-mist">
-                    Retention Period (Days)
-                  </label>
-                  <span className="text-xs font-mono text-phosphor-green">
-                    {storageSettings.retention_days} Days
-                  </span>
-                </div>
-                <input
-                  id="retention-days"
-                  type="range"
-                  min="1"
-                  max="180"
-                  step="1"
-                  value={storageSettings.retention_days}
-                  onChange={(e) =>
-                    setStorageSettings({
-                      ...storageSettings,
-                      retention_days: parseInt(e.target.value, 10),
-                    })
-                  }
-                  className="w-full accent-phosphor-green cursor-pointer"
-                />
-                <p className="text-[11px] text-smoke mt-1 font-mono">
-                  Transmissions older than this duration will be automatically purged by the retention engine.
-                </p>
-              </div>
-
-              {/* Max Disk Quota */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label htmlFor="quota-percent" className="text-xs font-medium text-silver-mist">
-                    Maximum Disk Quota (%)
-                  </label>
-                  <span className="text-xs font-mono text-phosphor-green">
-                    {storageSettings.max_disk_usage_percent}%
-                  </span>
-                </div>
-                <input
-                  id="quota-percent"
-                  type="range"
-                  min="50"
-                  max="95"
-                  step="1"
-                  value={storageSettings.max_disk_usage_percent}
-                  onChange={(e) =>
-                    setStorageSettings({
-                      ...storageSettings,
-                      max_disk_usage_percent: parseInt(e.target.value, 10),
-                    })
-                  }
-                  className="w-full accent-phosphor-green cursor-pointer"
-                />
-                <p className="text-[11px] text-smoke mt-1 font-mono">
-                  When disk consumption exceeds this threshold, the oldest unstarred audio files are automatically pruned (FIFO).
-                </p>
-              </div>
-
-              {/* Recording Audio Format */}
-              <div>
-                <label className="block text-xs font-medium text-silver-mist mb-1.5">
-                  Audio Recording Format
-                </label>
-                <div className="grid grid-cols-2 gap-3 text-xs font-mono">
-                  <button
-                    type="button"
-                    onClick={() => setStorageSettings({ ...storageSettings, audio_format: 'opus' })}
-                    className={`py-2 px-3 rounded-inputs border transition-colors cursor-pointer text-left ${
-                      storageSettings.audio_format === 'opus'
-                        ? 'bg-ash text-phosphor-green border-phosphor-green/50'
-                        : 'bg-obsidian text-silver-mist border-charcoal'
-                    }`}
-                  >
-                    <div className="font-semibold">Opus (.opus)</div>
-                    <div className="text-[10px] text-smoke">High efficiency voice compression (16kbps)</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setStorageSettings({ ...storageSettings, audio_format: 'wav' })}
-                    className={`py-2 px-3 rounded-inputs border transition-colors cursor-pointer text-left ${
-                      storageSettings.audio_format === 'wav'
-                        ? 'bg-ash text-phosphor-green border-phosphor-green/50'
-                        : 'bg-obsidian text-silver-mist border-charcoal'
-                    }`}
-                  >
-                    <div className="font-semibold">WAV Lossless (.wav)</div>
-                    <div className="text-[10px] text-smoke">Uncompressed 16-bit PCM</div>
-                  </button>
-                </div>
-              </div>
-
-              {/* Policy note */}
-              <div className="p-3 bg-ash/50 border border-charcoal rounded-inputs text-xs text-smoke">
-                <span className="text-phosphor-green font-medium">★ Starred Transmissions Policy:</span> Calls marked with a star are permanently protected and will never be removed by the auto-retention purge.
-              </div>
-
-              {/* Actions */}
-              <div className="flex items-center justify-between pt-3 border-t border-charcoal">
-                {storageSaved && (
-                  <span className="text-xs text-phosphor-green flex items-center gap-1.5 font-mono">
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Storage settings saved.</span>
-                  </span>
-                )}
-                {!storageSaved && <span />}
-
-                <button
-                  type="submit"
-                  disabled={storageSaving}
-                  className="flex items-center gap-2 px-4 py-2 bg-phosphor-green text-obsidian font-medium rounded-pill hover:bg-mint-pulse transition-colors text-xs cursor-pointer ml-auto"
-                >
-                  <Save className="w-4 h-4" />
-                  <span>{storageSaving ? 'Saving...' : 'Save Storage'}</span>
-                </button>
-              </div>
-            </form>
-          )}
-
-          {/* TAB 4: PASSWORD */}
-          {activeTab === 'password' && (
-            <form onSubmit={handlePasswordSubmit} className="space-y-4 max-w-md mx-auto">
-              <div>
-                <label htmlFor="current-password" className="block text-xs font-medium text-silver-mist mb-1">
-                  Current Password
-                </label>
-                <input
-                  id="current-password"
-                  type="password"
-                  required
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                  className="w-full bg-ash border border-slate focus:border-phosphor-green rounded-inputs px-3 py-2 text-xs text-snow outline-none"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="new-password" className="block text-xs font-medium text-silver-mist mb-1">
-                  New Password
-                </label>
-                <input
-                  id="new-password"
-                  type="password"
-                  required
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  className="w-full bg-ash border border-slate focus:border-phosphor-green rounded-inputs px-3 py-2 text-xs text-snow outline-none"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="confirm-password" className="block text-xs font-medium text-silver-mist mb-1">
-                  Confirm New Password
-                </label>
-                <input
-                  id="confirm-password"
-                  type="password"
-                  required
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="w-full bg-ash border border-slate focus:border-phosphor-green rounded-inputs px-3 py-2 text-xs text-snow outline-none"
-                />
-              </div>
-
-              {passwordStatus.type === 'error' && (
-                <div className="flex items-center gap-2 p-2.5 bg-red-500/10 border border-red-500/30 rounded-inputs text-xs text-red-400">
-                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                  <span>{passwordStatus.message}</span>
-                </div>
-              )}
-
-              {passwordStatus.type === 'success' && (
-                <div className="flex items-center gap-2 p-2.5 bg-phosphor-green/10 border border-phosphor-green/30 rounded-inputs text-xs text-phosphor-green">
-                  <Check className="w-4 h-4 flex-shrink-0" />
-                  <span>{passwordStatus.message}</span>
-                </div>
-              )}
-
-              <div className="pt-2 flex justify-end">
-                <button
-                  type="submit"
-                  disabled={passwordStatus.type === 'loading'}
-                  className="px-4 py-2 bg-phosphor-green text-obsidian font-medium rounded-pill hover:bg-mint-pulse transition-colors text-xs cursor-pointer"
-                >
-                  {passwordStatus.type === 'loading' ? 'Updating...' : 'Update Password'}
-                </button>
-              </div>
-            </form>
-          )}
-
-          {/* TAB 5: INTERFACE / UI */}
-          {activeTab === 'interface' && (
-            <div className="space-y-6">
-              {/* Section 1: Live SDR Spectrum Visualizer */}
-              <div>
-                <div className="flex items-center gap-2 mb-1">
-                  <Activity className="w-4 h-4 text-phosphor-green" />
-                  <h3 className="text-sm font-medium text-snow">Live SDR Spectrum Display</h3>
-                </div>
-                <p className="text-xs text-smoke mb-4">
-                  Configure real-time frequency spectrum display preferences and canvas rendering performance.
-                </p>
-
-                <div className="space-y-4 bg-ash/50 border border-charcoal rounded-cards p-4">
-                  {/* Spectrum Color Palette */}
+                <div className="bg-nvr-surface border border-nvr-border rounded-cards p-3.5 flex items-start gap-3">
+                  <input
+                    id="squelch-tail-suppress"
+                    type="checkbox"
+                    checked={recordingSettings.enable_squelch_tail_suppression}
+                    onChange={(e) =>
+                      setRecordingSettings({
+                        ...recordingSettings,
+                        enable_squelch_tail_suppression: e.target.checked,
+                      })
+                    }
+                    className="mt-0.5 accent-nvr-accent cursor-pointer w-4 h-4 rounded"
+                  />
                   <div>
-                    <label className="block text-xs font-medium text-silver-mist mb-2">
-                      Color Palette
+                    <label
+                      htmlFor="squelch-tail-suppress"
+                      className="text-xs font-medium text-nvr-text cursor-pointer block"
+                    >
+                      Enable Squelch Tail &amp; Pop Suppression
                     </label>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                      {[
-                        { id: 'phosphor', name: 'Phosphor Green', colors: ['#3ecf8e', '#188656', '#0e4a30'] },
-                        { id: 'cyan', name: 'Cyber Cyan', colors: ['#06b6d4', '#0891b2', '#164e63'] },
-                        { id: 'amber', name: 'Amber CRT', colors: ['#f59e0b', '#d97706', '#78350f'] },
-                        { id: 'monochrome', name: 'Monochrome Slate', colors: ['#e2e8f0', '#94a3b8', '#334155'] },
-                      ].map((pal) => (
-                        <button
-                          key={pal.id}
-                          type="button"
-                          onClick={() => updateUiSettings({ spectrumColorMap: pal.id as any })}
-                          className={`flex flex-col gap-1.5 p-2.5 rounded-inputs border transition-all text-left cursor-pointer ${
-                            uiSettings.spectrumColorMap === pal.id
-                              ? 'bg-ash border-phosphor-green ring-1 ring-phosphor-green/30'
-                              : 'bg-obsidian/60 border-charcoal hover:border-slate'
-                          }`}
+                    <p className="text-[11px] text-nvr-muted mt-0.5 font-mono">
+                      Filters out sudden squelch hiss bursts and PTT unkey click pops when speech stops.
+                    </p>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label htmlFor="rec-pre-roll" className="text-xs font-medium text-nvr-text">
+                      Pre-Roll Ring Buffer
+                    </label>
+                    <span className="text-xs font-mono text-nvr-accent font-semibold">
+                      {recordingSettings.pre_roll_ms} ms
+                    </span>
+                  </div>
+                  <input
+                    id="rec-pre-roll"
+                    type="range"
+                    min="100"
+                    max="2000"
+                    step="50"
+                    value={recordingSettings.pre_roll_ms}
+                    onChange={(e) =>
+                      setRecordingSettings({
+                        ...recordingSettings,
+                        pre_roll_ms: parseInt(e.target.value, 10),
+                      })
+                    }
+                    className="w-full accent-nvr-accent cursor-pointer"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label htmlFor="rec-hang-time" className="text-xs font-medium text-nvr-text">
+                      Hang Time (Silence Delay)
+                    </label>
+                    <span className="text-xs font-mono text-nvr-accent font-semibold">
+                      {recordingSettings.hang_time_ms} ms
+                    </span>
+                  </div>
+                  <input
+                    id="rec-hang-time"
+                    type="range"
+                    min="200"
+                    max="3000"
+                    step="100"
+                    value={recordingSettings.hang_time_ms}
+                    onChange={(e) =>
+                      setRecordingSettings({
+                        ...recordingSettings,
+                        hang_time_ms: parseInt(e.target.value, 10),
+                      })
+                    }
+                    className="w-full accent-nvr-accent cursor-pointer"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="max-transmission" className="block text-xs font-medium text-nvr-text mb-1.5">
+                    Maximum Transmission Duration
+                  </label>
+                  <select
+                    id="max-transmission"
+                    value={recordingSettings.max_transmission_sec}
+                    onChange={(e) =>
+                      setRecordingSettings({
+                        ...recordingSettings,
+                        max_transmission_sec: parseInt(e.target.value, 10),
+                      })
+                    }
+                    className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text outline-none font-mono"
+                  >
+                    <option value={30}>30 Seconds</option>
+                    <option value={60}>1 Minute (60s)</option>
+                    <option value={120}>2 Minutes (120s)</option>
+                    <option value={300}>5 Minutes (300s - Default)</option>
+                    <option value={600}>10 Minutes (600s)</option>
+                    <option value={1800}>30 Minutes (1800s)</option>
+                  </select>
+                </div>
+
+                <div className="flex items-center justify-between pt-3 border-t border-nvr-border">
+                  {recordingSaved ? (
+                    <span className="text-xs text-nvr-ok flex items-center gap-1.5 font-mono">
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Recording settings saved and applied to receiver.</span>
+                    </span>
+                  ) : (
+                    <span />
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={recordingSaving}
+                    className="flex items-center gap-2 px-4 py-2 bg-nvr-accent text-white font-medium rounded-buttons hover:opacity-90 transition-opacity text-xs cursor-pointer ml-auto"
+                  >
+                    <Save className="w-4 h-4" />
+                    <span>{recordingSaving ? 'Saving...' : 'Save Recording Setup'}</span>
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* TAB 5: STORAGE */}
+            {activeTab === 'storage' && (
+              <form onSubmit={handleSaveStorageSubmit} className="space-y-5">
+                <div className="bg-nvr-surface border border-nvr-border rounded-cards p-4 space-y-2">
+                  <div className="flex items-center justify-between text-xs font-mono">
+                    <span className="text-nvr-muted">Current Storage Status</span>
+                    <span className="text-nvr-text">
+                      {diskUsedGB.toFixed(1)} GB / {diskTotalGB.toFixed(1)} GB ({diskPercent}%)
+                    </span>
+                  </div>
+                  <div className="w-full h-2 bg-nvr-bg rounded-full overflow-hidden border border-nvr-border">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${
+                        diskPercent > 90
+                          ? 'bg-nvr-rec'
+                          : diskPercent > 75
+                          ? 'bg-nvr-warn'
+                          : 'bg-nvr-ok'
+                      }`}
+                      style={{ width: `${diskPercent}%` }}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label htmlFor="retention-days" className="text-xs font-medium text-nvr-text">
+                      Retention Period (Days)
+                    </label>
+                    <span className="text-xs font-mono text-nvr-accent">
+                      {storageSettings.retention_days} Days
+                    </span>
+                  </div>
+                  <input
+                    id="retention-days"
+                    type="range"
+                    min="1"
+                    max="180"
+                    step="1"
+                    value={storageSettings.retention_days}
+                    onChange={(e) =>
+                      setStorageSettings({
+                        ...storageSettings,
+                        retention_days: parseInt(e.target.value, 10),
+                      })
+                    }
+                    className="w-full accent-nvr-accent cursor-pointer"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label htmlFor="quota-percent" className="text-xs font-medium text-nvr-text">
+                      Maximum Disk Quota (%)
+                    </label>
+                    <span className="text-xs font-mono text-nvr-accent">
+                      {storageSettings.max_disk_usage_percent}%
+                    </span>
+                  </div>
+                  <input
+                    id="quota-percent"
+                    type="range"
+                    min="50"
+                    max="95"
+                    step="1"
+                    value={storageSettings.max_disk_usage_percent}
+                    onChange={(e) =>
+                      setStorageSettings({
+                        ...storageSettings,
+                        max_disk_usage_percent: parseInt(e.target.value, 10),
+                      })
+                    }
+                    className="w-full accent-nvr-accent cursor-pointer"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-nvr-text mb-1.5">
+                    Audio Recording Format
+                  </label>
+                  <div className="grid grid-cols-2 gap-2.5 text-xs font-mono">
+                    {[
+                      { id: 'opus', title: 'Opus (.opus)', desc: 'Voice compression (16kbps)' },
+                      { id: 'flac', title: 'FLAC (.flac)', desc: 'Lossless compressed audio' },
+                      { id: 'wav', title: 'WAV (.wav)', desc: 'Uncompressed 16-bit PCM' },
+                      { id: 'mp3', title: 'MP3 (.mp3)', desc: 'Universal MPEG audio' },
+                    ].map((fmt) => (
+                      <button
+                        key={fmt.id}
+                        type="button"
+                        onClick={() => setStorageSettings({ ...storageSettings, audio_format: fmt.id })}
+                        className={`py-2 px-3 rounded-inputs border transition-colors cursor-pointer text-left ${
+                          storageSettings.audio_format === fmt.id
+                            ? 'bg-nvr-accent/15 text-nvr-accent border-nvr-accent'
+                            : 'bg-nvr-surface text-nvr-text border-nvr-border'
+                        }`}
+                      >
+                        <div className="font-semibold">{fmt.title}</div>
+                        <div className="text-[10px] text-nvr-muted">{fmt.desc}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="p-3 bg-nvr-surface border border-nvr-border rounded-inputs text-xs text-nvr-muted">
+                  <span className="text-nvr-warn font-medium">Starred Transmissions Policy:</span> Calls
+                  marked with a star are permanently protected and will never be removed by the auto-retention purge.
+                </div>
+
+                <div className="flex items-center justify-between pt-3 border-t border-nvr-border">
+                  {storageSaved ? (
+                    <span className="text-xs text-nvr-ok flex items-center gap-1.5 font-mono">
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Storage settings saved.</span>
+                    </span>
+                  ) : (
+                    <span />
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={storageSaving}
+                    className="flex items-center gap-2 px-4 py-2 bg-nvr-accent text-white font-medium rounded-buttons hover:opacity-90 transition-opacity text-xs cursor-pointer ml-auto"
+                  >
+                    <Save className="w-4 h-4" />
+                    <span>{storageSaving ? 'Saving...' : 'Save Storage'}</span>
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* TAB 6: PASSWORD */}
+            {activeTab === 'password' && (
+              <form onSubmit={handlePasswordSubmit} className="space-y-4 max-w-md mx-auto">
+                <div>
+                  <label htmlFor="current-password" className="block text-xs font-medium text-nvr-text mb-1">
+                    Current Password
+                  </label>
+                  <input
+                    id="current-password"
+                    type="password"
+                    required
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="new-password" className="block text-xs font-medium text-nvr-text mb-1">
+                    New Password
+                  </label>
+                  <input
+                    id="new-password"
+                    type="password"
+                    required
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="confirm-password" className="block text-xs font-medium text-nvr-text mb-1">
+                    Confirm New Password
+                  </label>
+                  <input
+                    id="confirm-password"
+                    type="password"
+                    required
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text outline-none"
+                  />
+                </div>
+
+                {passwordStatus.type === 'error' && (
+                  <div className="flex items-center gap-2 p-2.5 bg-nvr-rec/10 border border-nvr-rec/40 rounded-inputs text-xs text-nvr-rec">
+                    <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                    <span>{passwordStatus.message}</span>
+                  </div>
+                )}
+
+                {passwordStatus.type === 'success' && (
+                  <div className="flex items-center gap-2 p-2.5 bg-nvr-ok/10 border border-nvr-ok/40 rounded-inputs text-xs text-nvr-ok">
+                    <Check className="w-4 h-4 flex-shrink-0" />
+                    <span>{passwordStatus.message}</span>
+                  </div>
+                )}
+
+                <div className="pt-2 flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={passwordStatus.type === 'loading'}
+                    className="px-4 py-2 bg-nvr-accent text-white font-medium rounded-buttons hover:opacity-90 transition-opacity text-xs cursor-pointer"
+                  >
+                    {passwordStatus.type === 'loading' ? 'Updating...' : 'Update Password'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* TAB 7: INTERFACE */}
+            {activeTab === 'interface' && (
+              <div className="space-y-6">
+                {/* Theme Switcher */}
+                <div>
+                  <h3 className="text-sm font-medium text-nvr-text mb-1">Display Theme</h3>
+                  <p className="text-xs text-nvr-muted mb-3">
+                    Switch between NVR Night Mode (default) and high-contrast Light Mode.
+                  </p>
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setTheme('dark')}
+                      aria-pressed={theme === 'dark'}
+                      className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-inputs border text-xs font-medium transition-colors cursor-pointer ${
+                        theme === 'dark'
+                          ? 'bg-nvr-accent/15 border-nvr-accent text-nvr-accent'
+                          : 'bg-nvr-surface border-nvr-border text-nvr-muted hover:text-nvr-text'
+                      }`}
+                    >
+                      <Moon className="w-4 h-4" />
+                      <span>Night Mode</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setTheme('light')}
+                      aria-pressed={theme === 'light'}
+                      className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-inputs border text-xs font-medium transition-colors cursor-pointer ${
+                        theme === 'light'
+                          ? 'bg-nvr-accent/15 border-nvr-accent text-nvr-accent'
+                          : 'bg-nvr-surface border-nvr-border text-nvr-muted hover:text-nvr-text'
+                      }`}
+                    >
+                      <Sun className="w-4 h-4" />
+                      <span>Light Mode</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* General Interface & Audio Preferences */}
+                <div>
+                  <h3 className="text-sm font-medium text-nvr-text mb-1">
+                    General Interface &amp; Audio Preferences
+                  </h3>
+                  <p className="text-xs text-nvr-muted mb-3">
+                    Configure clock display format, timeline scrubber density, default volume, and playback queue.
+                  </p>
+
+                  <div className="space-y-4 bg-nvr-surface border border-nvr-border rounded-cards p-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label htmlFor="ui-time-format" className="block text-xs font-medium text-nvr-text mb-1.5">
+                          Time Display Format
+                        </label>
+                        <select
+                          id="ui-time-format"
+                          value={uiSettings.timeFormat}
+                          onChange={(e) => updateUiSettings({ timeFormat: e.target.value as any })}
+                          className="w-full bg-nvr-bg border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text outline-none font-mono"
                         >
-                          <div className="flex items-center gap-1 h-3.5">
-                            {pal.colors.map((c, i) => (
-                              <div key={i} className="flex-1 h-full rounded-sm" style={{ backgroundColor: c }} />
-                            ))}
-                          </div>
-                          <span className={`text-[11px] font-medium ${uiSettings.spectrumColorMap === pal.id ? 'text-snow' : 'text-smoke'}`}>
-                            {pal.name}
+                          <option value="24h">24-Hour (15:04:05)</option>
+                          <option value="12h">12-Hour (03:04:05 PM)</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label htmlFor="ui-timeline-density" className="block text-xs font-medium text-nvr-text mb-1.5">
+                          Timeline Scrubber Density
+                        </label>
+                        <select
+                          id="ui-timeline-density"
+                          value={uiSettings.timelineDensity}
+                          onChange={(e) =>
+                            updateUiSettings({ timelineDensity: e.target.value as any })
+                          }
+                          className="w-full bg-nvr-bg border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text outline-none font-mono"
+                        >
+                          <option value="standard">Standard (180px) — Spacious &amp; Detailed</option>
+                          <option value="compact">Compact (130px) — Saves Screen Space</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label htmlFor="ui-default-volume" className="text-xs font-medium text-nvr-text">
+                          Default Audio Volume
+                        </label>
+                        <span className="text-xs font-mono text-nvr-accent">
+                          {Math.round((uiSettings.defaultVolume ?? 0.8) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        id="ui-default-volume"
+                        type="range"
+                        min="0"
+                        max="1"
+                        step="0.05"
+                        value={uiSettings.defaultVolume}
+                        onChange={(e) =>
+                          updateUiSettings({ defaultVolume: parseFloat(e.target.value) })
+                        }
+                        className="w-full accent-nvr-accent cursor-pointer"
+                      />
+                    </div>
+
+                    <div className="space-y-2.5 pt-3 border-t border-nvr-border">
+                      <label className="flex items-start gap-2.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={uiSettings.showSeconds}
+                          onChange={(e) => updateUiSettings({ showSeconds: e.target.checked })}
+                          className="mt-0.5 accent-nvr-accent"
+                        />
+                        <div>
+                          <span className="text-xs text-nvr-text font-medium">
+                            Show Seconds in Header Clock
                           </span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Refresh Rate (FPS) & Peak Decay */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-charcoal/60">
-                    <div>
-                      <label className="block text-xs font-medium text-silver-mist mb-1.5">
-                        Refresh Rate (FPS / CPU Efficiency)
+                          <p className="text-[11px] text-nvr-muted">
+                            Display seconds (HH:mm:ss) or compact format without seconds (HH:mm).
+                          </p>
+                        </div>
                       </label>
-                      <select
-                        value={uiSettings.spectrumFps}
-                        onChange={(e) => updateUiSettings({ spectrumFps: parseInt(e.target.value, 10) as any })}
-                        className="w-full bg-obsidian border border-slate focus:border-phosphor-green rounded-inputs px-3 py-2 text-xs text-snow outline-none font-mono"
-                      >
-                        <option value={60}>Smooth (60 FPS) — Optimal GPU Performance</option>
-                        <option value={30}>Balanced (30 FPS) — Standard & CPU Efficient</option>
-                        <option value={15}>Eco (15 FPS) — Lowest Power Draw</option>
-                      </select>
-                    </div>
 
-                    <div>
-                      <label className="block text-xs font-medium text-silver-mist mb-1.5">
-                        Peak Hold Decay Speed
+                      <label className="flex items-start gap-2.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={uiSettings.continuousPlayback}
+                          onChange={(e) =>
+                            updateUiSettings({ continuousPlayback: e.target.checked })
+                          }
+                          className="mt-0.5 accent-nvr-accent"
+                        />
+                        <div>
+                          <span className="text-xs text-nvr-text font-medium">
+                            Continuous Call Playback (Auto-play Next)
+                          </span>
+                          <p className="text-[11px] text-nvr-muted">
+                            Automatically play subsequent transmissions in chronological call log queue once current playback ends.
+                          </p>
+                        </div>
                       </label>
-                      <select
-                        value={uiSettings.spectrumDecay}
-                        onChange={(e) => updateUiSettings({ spectrumDecay: e.target.value as any })}
-                        className="w-full bg-obsidian border border-slate focus:border-phosphor-green rounded-inputs px-3 py-2 text-xs text-snow outline-none font-mono"
-                      >
-                        <option value="fast">Fast</option>
-                        <option value="normal">Normal</option>
-                        <option value="slow">Slow (Long Peak Hold)</option>
-                        <option value="off">Off (Disable Peak Line)</option>
-                      </select>
                     </div>
-                  </div>
-
-                  {/* Toggle: Passband Overlay */}
-                  <div className="space-y-2.5 pt-3 border-t border-charcoal/60">
-                    <label className="flex items-start gap-2.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={uiSettings.spectrumPassband}
-                        onChange={(e) => updateUiSettings({ spectrumPassband: e.target.checked })}
-                        className="mt-0.5 accent-phosphor-green"
-                      />
-                      <div>
-                        <span className="text-xs text-snow font-medium">Show Filter Passband Overlay</span>
-                        <p className="text-[11px] text-smoke">
-                          Highlight signal demodulation width at spectrum center (6 kHz AM / 12.5 kHz NFM).
-                        </p>
-                      </div>
-                    </label>
                   </div>
                 </div>
-              </div>
 
-              {/* Section 2: General Interface & Audio Preferences */}
-              <div>
-                <div className="flex items-center gap-2 mb-1">
-                  <Sliders className="w-4 h-4 text-phosphor-green" />
-                  <h3 className="text-sm font-medium text-snow">General Interface & Audio Preferences</h3>
-                </div>
-                <p className="text-xs text-smoke mb-4">
-                  Configure clock display format, timeline scrubber density, and audio playback preferences.
-                </p>
-
-                <div className="space-y-4 bg-ash/50 border border-charcoal rounded-cards p-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {/* Time Format */}
-                    <div>
-                      <label className="block text-xs font-medium text-silver-mist mb-1.5">
-                        Time Display Format
-                      </label>
-                      <select
-                        value={uiSettings.timeFormat}
-                        onChange={(e) => updateUiSettings({ timeFormat: e.target.value as any })}
-                        className="w-full bg-obsidian border border-slate focus:border-phosphor-green rounded-inputs px-3 py-2 text-xs text-snow outline-none font-mono"
-                      >
-                        <option value="24h">24-Hour (15:04:05)</option>
-                        <option value="12h">12-Hour (03:04:05 PM)</option>
-                      </select>
-                    </div>
-
-                    {/* Timeline Density */}
-                    <div>
-                      <label className="block text-xs font-medium text-silver-mist mb-1.5">
-                        Timeline Scrubber Density
-                      </label>
-                      <select
-                        value={uiSettings.timelineDensity}
-                        onChange={(e) => updateUiSettings({ timelineDensity: e.target.value as any })}
-                        className="w-full bg-obsidian border border-slate focus:border-phosphor-green rounded-inputs px-3 py-2 text-xs text-snow outline-none font-mono"
-                      >
-                        <option value="standard">Standard (180px) — Spacious & Detailed</option>
-                        <option value="compact">Compact (130px) — Saves Screen Space</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  {/* Seconds Toggle & Continuous Playback */}
-                  <div className="space-y-2.5 pt-3 border-t border-charcoal/60">
-                    <label className="flex items-start gap-2.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={uiSettings.showSeconds}
-                        onChange={(e) => updateUiSettings({ showSeconds: e.target.checked })}
-                        className="mt-0.5 accent-phosphor-green"
-                      />
-                      <div>
-                        <span className="text-xs text-snow font-medium">Show Seconds in Header Clock</span>
-                        <p className="text-[11px] text-smoke">
-                          Display seconds (HH:mm:ss) or compact format without seconds (HH:mm).
-                        </p>
-                      </div>
-                    </label>
-
-                    <label className="flex items-start gap-2.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={uiSettings.continuousPlayback}
-                        onChange={(e) => updateUiSettings({ continuousPlayback: e.target.checked })}
-                        className="mt-0.5 accent-phosphor-green"
-                      />
-                      <div>
-                        <span className="text-xs text-snow font-medium">Continuous Call Playback (Auto-play Next)</span>
-                        <p className="text-[11px] text-smoke">
-                          Automatically play subsequent transmissions in chronological call log queue once current playback ends.
-                        </p>
-                      </div>
-                    </label>
-                  </div>
+                <div className="flex justify-between items-center pt-2 border-t border-nvr-border">
+                  <span className="text-[11px] text-nvr-muted">
+                    All UI settings are automatically saved in browser (localStorage).
+                  </span>
+                  <button
+                    type="button"
+                    onClick={resetUiSettings}
+                    className="px-3.5 py-1.5 bg-nvr-surface border border-nvr-border hover:border-nvr-accent text-nvr-text rounded-buttons text-xs transition-colors cursor-pointer"
+                  >
+                    Reset to Defaults
+                  </button>
                 </div>
               </div>
-
-              {/* Reset to Defaults Footer */}
-              <div className="flex justify-between items-center pt-2 border-t border-charcoal">
-                <span className="text-[11px] text-smoke">
-                  All UI settings are automatically saved in browser (localStorage).
-                </span>
-                <button
-                  type="button"
-                  onClick={resetUiSettings}
-                  className="px-3.5 py-1.5 bg-ash border border-charcoal hover:border-slate text-silver-mist hover:text-snow rounded-pill text-xs transition-colors cursor-pointer"
-                >
-                  Reset to Defaults
-                </button>
-              </div>
-            </div>
-          )}
+            )}
           </div>
         </div>
       </div>

@@ -10,8 +10,8 @@ export interface NoDeviceModalProps {
 }
 
 /**
- * Prominent Warning Modal displayed when no SDR Dongle hardware is detected
- * or when the dongle is disconnected. Informs the user that recording is stopped.
+ * Prominent warning modal displayed when no RTL-SDR USB dongle hardware is detected
+ * or when the dongle is disconnected. Informs the operator that recording is stopped.
  */
 export const NoDeviceModal: React.FC<NoDeviceModalProps> = ({
   isOpen,
@@ -28,16 +28,16 @@ export const NoDeviceModal: React.FC<NoDeviceModalProps> = ({
       aria-modal="true"
       aria-labelledby="no-device-title"
       aria-describedby="no-device-desc"
-      className={`fixed inset-0 z-50 bg-obsidian/85 backdrop-blur-sm flex items-center justify-center p-4 select-none ${className}`}
+      className={`fixed inset-0 z-50 bg-nvr-bg/85 backdrop-blur-sm flex items-center justify-center p-4 select-none ${className}`}
     >
-      <div className="bg-ash border border-red-500/40 rounded-cards max-w-lg w-full p-6 shadow-2xl flex flex-col gap-4 relative animate-in fade-in zoom-in-95 duration-150">
+      <div className="bg-nvr-surface border border-nvr-rec/50 rounded-cards max-w-lg w-full p-6 shadow-sm flex flex-col gap-4 relative">
         {/* Close / Dismiss Button */}
         {onClose && (
           <button
             type="button"
             onClick={onClose}
             aria-label="Close Alert"
-            className="absolute top-4 right-4 text-smoke hover:text-snow p-1 rounded-pill hover:bg-obsidian transition-colors cursor-pointer"
+            className="absolute top-4 right-4 text-nvr-muted hover:text-nvr-text p-1 rounded-pill hover:bg-nvr-elevated transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -45,38 +45,38 @@ export const NoDeviceModal: React.FC<NoDeviceModalProps> = ({
 
         {/* Header with Alert Icon & Title */}
         <div className="flex items-start gap-4">
-          <div className="w-12 h-12 rounded-full bg-red-500/10 border border-red-500/30 flex items-center justify-center flex-shrink-0 text-red-400">
+          <div className="w-12 h-12 rounded-full bg-nvr-rec/10 border border-nvr-rec/30 flex items-center justify-center flex-shrink-0 text-nvr-rec">
             <AlertTriangle className="w-6 h-6 animate-pulse" />
           </div>
 
           <div className="flex-1">
-            <h3 id="no-device-title" className="text-base font-semibold text-snow">
+            <h3 id="no-device-title" className="text-base font-semibold text-nvr-text">
               No SDR Hardware Device Connected
             </h3>
-            <p className="text-xs font-mono text-red-400 font-medium mt-0.5">
+            <p className="text-xs font-mono text-nvr-rec font-medium mt-0.5">
               [●] RADIO RECORDING STOPPED · HARDWARE OFFLINE
             </p>
           </div>
         </div>
 
         {/* Description Body */}
-        <div id="no-device-desc" className="text-xs text-silver-mist space-y-2.5">
+        <div id="no-device-desc" className="text-xs text-nvr-muted space-y-2.5">
           <p>
-            The <span className="text-snow font-mono font-medium">RTL-SDR USB</span> dongle hardware
-            was not detected on the computer port. All radio frequency recording processes are halted
+            The <span className="text-nvr-text font-mono font-medium">RTL-SDR USB</span> dongle hardware
+            was not detected on the host port. All radio frequency recording processes are halted
             automatically to avoid generating empty audio files.
           </p>
 
-          <div className="bg-obsidian/90 border border-charcoal rounded-inputs p-3 space-y-1.5 font-mono text-[11px]">
-            <div className="flex items-center gap-2 text-red-400">
-              <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-ping" />
+          <div className="bg-nvr-bg border border-nvr-border rounded-inputs p-3 space-y-1.5 font-mono text-[11px]">
+            <div className="flex items-center gap-2 text-nvr-rec">
+              <span className="w-1.5 h-1.5 rounded-full bg-nvr-rec animate-ping" />
               <span>Recording Status: HALTED (NO HARDWARE)</span>
             </div>
-            <div className="flex items-center gap-2 text-smoke">
-              <Radio className="w-3.5 h-3.5 text-smoke" />
-              <span>Spectrum: FLAT (No RF signal received)</span>
+            <div className="flex items-center gap-2 text-nvr-muted">
+              <Radio className="w-3.5 h-3.5 text-nvr-muted" />
+              <span>Waterfall: STANDBY (No RF signal received)</span>
             </div>
-            <div className="text-smoke pt-1 border-t border-charcoal">
+            <div className="text-nvr-muted pt-1 border-t border-nvr-border">
               Please ensure the RTL-SDR USB dongle is securely plugged in. The system will automatically detect the device and resume recording once reconnected.
             </div>
           </div>
@@ -88,7 +88,7 @@ export const NoDeviceModal: React.FC<NoDeviceModalProps> = ({
             <button
               type="button"
               onClick={onOpenSettings}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-pill bg-obsidian border border-charcoal hover:border-slate text-silver-mist hover:text-snow text-xs font-mono transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-buttons bg-nvr-elevated border border-nvr-border hover:border-nvr-accent text-nvr-text text-xs font-mono transition-colors cursor-pointer"
             >
               <Settings className="w-3.5 h-3.5" />
               <span>Dongle Configuration</span>
@@ -99,7 +99,7 @@ export const NoDeviceModal: React.FC<NoDeviceModalProps> = ({
             <button
               type="button"
               onClick={onRetry}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-pill bg-phosphor-green hover:bg-mint-pulse text-obsidian text-xs font-medium font-mono transition-colors cursor-pointer font-semibold shadow-sm"
+              className="flex items-center gap-1.5 px-4 py-2 rounded-buttons bg-nvr-accent hover:opacity-90 text-white text-xs font-semibold font-mono transition-opacity cursor-pointer shadow-sm"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>Retry Device Detection</span>

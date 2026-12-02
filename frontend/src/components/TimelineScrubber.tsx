@@ -124,19 +124,31 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     const width = canvas.width;
     const height = canvas.height;
 
+    // Theme-aligned NVR palette colors
+    const bgCanvas = isLight ? '#f1f5f9' : '#0b0f14';
+    const rulerBg = isLight ? '#ffffff' : '#121820';
+    const borderCol = isLight ? '#cbd5e1' : '#263242';
+    const gridCol = isLight ? '#e2e8f0' : '#18202b';
+    const majorTickCol = isLight ? '#64748b' : '#475569';
+    const mutedCol = isLight ? '#475569' : '#94a3b8';
+    const textCol = isLight ? '#0f172a' : '#e2e8f0';
+    const accentCol = isLight ? '#0284c7' : '#0088cc';
+    const okCol = isLight ? '#16a34a' : '#22c55e';
+    const recCol = isLight ? '#dc2626' : '#e53935';
+
     // Background
-    ctx.fillStyle = isLight ? '#f8fafc' : '#121212';
+    ctx.fillStyle = bgCanvas;
     ctx.fillRect(0, 0, width, height);
 
     const rulerHeight = 28;
     const trackHeight = height - rulerHeight;
 
     // Ruler background
-    ctx.fillStyle = isLight ? '#f1f5f9' : '#181818';
+    ctx.fillStyle = rulerBg;
     ctx.fillRect(0, 0, width, rulerHeight);
 
     // Hairline divider
-    ctx.strokeStyle = isLight ? '#e2e8f0' : '#2e2e2e';
+    ctx.strokeStyle = borderCol;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(0, rulerHeight);
@@ -149,7 +161,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
 
     // Minor ticks
     const firstMinor = Math.floor(viewStartMs / tickConfig.minorMs) * tickConfig.minorMs;
-    ctx.strokeStyle = isLight ? '#cbd5e1' : '#2e2e2e';
+    ctx.strokeStyle = borderCol;
     ctx.lineWidth = 1;
     for (let t = firstMinor; t <= viewEndMs; t += tickConfig.minorMs) {
       if (t < viewStartMs) continue;
@@ -171,21 +183,21 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       const x = timeMsToCanvasX(t, viewStartMs, viewEndMs, width);
 
       // Major tick line
-      ctx.strokeStyle = isLight ? '#94a3b8' : '#4d4d4d';
+      ctx.strokeStyle = majorTickCol;
       ctx.beginPath();
       ctx.moveTo(x, rulerHeight - 10);
       ctx.lineTo(x, rulerHeight);
       ctx.stroke();
 
       // Tick label
-      ctx.fillStyle = isLight ? '#64748b' : '#898989';
+      ctx.fillStyle = mutedCol;
       const label = formatMsToShortTime(t, tickConfig.showSeconds);
       // Keep labels inside bounds
       const clampedX = Math.max(18, Math.min(width - 18, x));
       ctx.fillText(label, clampedX, 4);
 
       // Subtle track grid line down the canvas
-      ctx.strokeStyle = isLight ? '#e2e8f0' : '#1a1a1a';
+      ctx.strokeStyle = gridCol;
       ctx.beginPath();
       ctx.moveTo(x, rulerHeight);
       ctx.lineTo(x, height);
@@ -210,24 +222,22 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
 
       // Transmission bar styling
       if (isSelected) {
-        ctx.fillStyle = isLight ? '#0f172a' : '#fafafa'; // Highlight for selected
+        ctx.fillStyle = textCol;
         ctx.fillRect(x1 - 1, barY - 2, blockWidth + 2, barH + 4);
-        ctx.fillStyle = isLight ? '#059669' : '#3ecf8e';
+        ctx.fillStyle = okCol;
         ctx.fillRect(x1, barY, blockWidth, barH);
       } else {
-        // Normal transmission block
-        ctx.fillStyle = isLight ? '#059669' : '#3ecf8e';
+        ctx.fillStyle = accentCol;
         ctx.fillRect(x1, barY, blockWidth, barH);
 
-        // Peak highlight top cap
-        ctx.fillStyle = isLight ? '#10b981' : '#00c573';
+        ctx.fillStyle = okCol;
         ctx.fillRect(x1, barY, blockWidth, Math.min(3, barH));
       }
     }
 
     // Render Hover Line
     if (hoverState && hoverState.x >= 0 && hoverState.x <= width) {
-      ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.4)' : 'rgba(250, 250, 250, 0.4)';
+      ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.35)' : 'rgba(226, 232, 240, 0.35)';
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
@@ -237,20 +247,18 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       ctx.setLineDash([]);
     }
 
-    // Render Playhead Needle (Red / White with Green indicator cap)
+    // Render Playhead Needle
     if (currentTimeMs >= viewStartMs && currentTimeMs <= viewEndMs) {
       const playheadX = timeMsToCanvasX(currentTimeMs, viewStartMs, viewEndMs, width);
 
-      // Playhead vertical line
-      ctx.strokeStyle = isLight ? '#dc2626' : '#ef4444';
+      ctx.strokeStyle = recCol;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(playheadX, 0);
       ctx.lineTo(playheadX, height);
       ctx.stroke();
 
-      // Top indicator triangle/diamond
-      ctx.fillStyle = isLight ? '#059669' : '#3ecf8e';
+      ctx.fillStyle = accentCol;
       ctx.beginPath();
       ctx.moveTo(playheadX - 5, 0);
       ctx.lineTo(playheadX + 5, 0);
@@ -258,8 +266,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       ctx.closePath();
       ctx.fill();
 
-      // Small white center dot
-      ctx.fillStyle = isLight ? '#ffffff' : '#fafafa';
+      ctx.fillStyle = isLight ? '#ffffff' : '#e2e8f0';
       ctx.beginPath();
       ctx.arc(playheadX, 10, 2, 0, Math.PI * 2);
       ctx.fill();
@@ -443,32 +450,32 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   return (
     <div
       ref={containerRef}
-      className={`bg-ash border border-charcoal rounded-cards p-3 flex flex-col gap-2 select-none relative overscroll-contain ${className}`}
+      className={`bg-nvr-surface border border-nvr-border rounded-cards p-2.5 flex flex-col gap-2 select-none relative overscroll-contain ${className}`}
       aria-label="24-Hour Timeline Scrubber"
     >
       {/* Top Header & Zoom Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         {/* Date & Current Playhead readout */}
-        <div className="flex items-center gap-3 font-mono">
-          <div className="flex items-center gap-1.5 text-silver-mist bg-obsidian border border-charcoal px-2.5 py-1 rounded-inputs">
-            <Calendar className="w-3.5 h-3.5 text-phosphor-green" />
-            <span className="font-semibold text-snow">{date}</span>
+        <div className="flex items-center gap-2.5 font-mono">
+          <div className="flex items-center gap-1.5 text-nvr-text bg-nvr-bg border border-nvr-border px-2 py-1 rounded-inputs">
+            <Calendar className="w-3.5 h-3.5 text-nvr-accent" />
+            <span className="font-semibold">{date}</span>
           </div>
-          <div className="text-smoke">
-            Playhead: <span className="text-phosphor-green font-bold">{formatMsToTime(currentTimeMs)}</span>
+          <div className="text-nvr-muted">
+            Playhead: <span className="text-nvr-accent font-bold">{formatMsToTime(currentTimeMs)}</span>
           </div>
         </div>
 
         {/* Zoom Presets & Pan Step */}
         <div className="flex items-center gap-2">
           {/* Pan Step */}
-          <div className="flex items-center bg-obsidian border border-charcoal rounded-pill">
+          <div className="flex items-center bg-nvr-bg border border-nvr-border rounded-inputs">
             <button
               type="button"
               onClick={() => handlePan(-0.25)}
               aria-label="Pan Left"
               title="Pan left 25%"
-              className="p-1.5 text-smoke hover:text-snow transition-colors cursor-pointer"
+              className="p-1.5 text-nvr-muted hover:text-nvr-text transition-colors cursor-pointer"
             >
               <ChevronLeft className="w-3.5 h-3.5" />
             </button>
@@ -477,14 +484,14 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
               onClick={() => handlePan(0.25)}
               aria-label="Pan Right"
               title="Pan right 25%"
-              className="p-1.5 text-smoke hover:text-snow transition-colors cursor-pointer"
+              className="p-1.5 text-nvr-muted hover:text-nvr-text transition-colors cursor-pointer"
             >
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
           {/* Preset Buttons */}
-          <div className="flex items-center bg-obsidian border border-charcoal rounded-pill p-0.5">
+          <div className="flex items-center bg-nvr-bg border border-nvr-border rounded-inputs p-0.5">
             {(['24h', '6h', '1h', '15m'] as ZoomPreset[]).map((preset) => {
               const isSelected = activePreset === preset;
               return (
@@ -492,10 +499,10 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
                   key={preset}
                   type="button"
                   onClick={() => setZoomPreset(preset)}
-                  className={`px-2.5 py-1 rounded-pill text-[11px] font-mono transition-colors cursor-pointer ${
+                  className={`px-2 py-0.5 rounded text-[11px] font-mono transition-colors cursor-pointer ${
                     isSelected
-                      ? 'bg-phosphor-green text-obsidian font-semibold'
-                      : 'text-smoke hover:text-snow'
+                      ? 'bg-nvr-accent text-white font-semibold'
+                      : 'text-nvr-muted hover:text-nvr-text'
                   }`}
                 >
                   {preset}
@@ -505,7 +512,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
           </div>
 
           {/* Quick Zoom Buttons */}
-          <div className="flex items-center gap-1 text-smoke">
+          <div className="flex items-center gap-1 text-nvr-muted">
             <button
               type="button"
               onClick={() => {
@@ -517,7 +524,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
               }}
               title="Zoom In"
               aria-label="Zoom In"
-              className="p-1.5 bg-obsidian border border-charcoal hover:border-slate rounded-pill text-smoke hover:text-snow cursor-pointer"
+              className="p-1.5 bg-nvr-bg border border-nvr-border hover:border-nvr-accent rounded-inputs text-nvr-muted hover:text-nvr-text cursor-pointer"
             >
               <ZoomIn className="w-3.5 h-3.5" />
             </button>
@@ -532,7 +539,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
               }}
               title="Zoom Out"
               aria-label="Zoom Out"
-              className="p-1.5 bg-obsidian border border-charcoal hover:border-slate rounded-pill text-smoke hover:text-snow cursor-pointer"
+              className="p-1.5 bg-nvr-bg border border-nvr-border hover:border-nvr-accent rounded-inputs text-nvr-muted hover:text-nvr-text cursor-pointer"
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
@@ -541,7 +548,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       </div>
 
       {/* Canvas Area with live tooltip */}
-      <div className="relative rounded-inputs overflow-hidden border border-charcoal bg-obsidian">
+      <div className="relative rounded-inputs overflow-hidden border border-nvr-border bg-nvr-bg">
         <canvas
           ref={canvasRef}
           data-testid="timeline-canvas"
@@ -555,16 +562,16 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
         {/* Live Timestamp Hover Tooltip */}
         {hoverState && (
           <div
-            className="pointer-events-none absolute top-1 z-20 px-2 py-1 rounded bg-obsidian/95 border border-charcoal text-[11px] font-mono text-snow shadow-lg flex items-center gap-2"
+            className="pointer-events-none absolute top-1 z-20 px-2 py-1 rounded bg-nvr-surface/95 border border-nvr-border text-[11px] font-mono text-nvr-text shadow-sm flex items-center gap-2"
             style={{
               left: `${Math.max(10, Math.min((canvasRef.current?.width || 800) - 160, hoverState.x - 70))}px`,
             }}
           >
-            <span className="text-phosphor-green font-semibold">
+            <span className="text-nvr-accent font-semibold">
               {formatMsToTime(hoverState.timeMs)}
             </span>
             {hoverState.hoveredTransmission && (
-              <span className="text-smoke border-l border-charcoal pl-1.5 text-[10px]">
+              <span className="text-nvr-muted border-l border-nvr-border pl-1.5 text-[10px]">
                 {formatDurationSec(hoverState.hoveredTransmission.duration_sec ?? 0)} ·{' '}
                 {hoverState.hoveredTransmission.peak_rssi?.toFixed(1)}dB
               </span>
@@ -574,18 +581,18 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       </div>
 
       {/* Legend & transmission count */}
-      <div className="flex items-center justify-between text-[11px] text-smoke px-1">
+      <div className="flex items-center justify-between text-[11px] text-nvr-muted px-1">
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-1.5">
-            <div className="w-2.5 h-2.5 bg-phosphor-green rounded-sm" />
+            <div className="w-2.5 h-2.5 bg-nvr-accent rounded-sm" />
             <span>Recorded Transmissions</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <div className="w-2.5 h-0.5 bg-red-500 rounded-sm" />
+            <div className="w-2.5 h-0.5 bg-nvr-rec rounded-sm" />
             <span>Playhead</span>
           </div>
         </div>
-        <div>
+        <div className="font-mono">
           {transmissions.length} calls recorded on {date}
         </div>
       </div>

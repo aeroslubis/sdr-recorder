@@ -26,33 +26,6 @@
   --nvr-ok: #22c55e;
   --nvr-warn: #f59e0b;
 
-  /* Legacy v1 Dark Theme Aliases (preserved until v1 components are migrated in Tasks 9-10) */
-  --color-obsidian-rgb: 11 15 20;
-  --color-ash-rgb: 18 24 32;
-  --color-charcoal-rgb: 38 50 66;
-  --color-slate-rgb: 38 50 66;
-  --color-graphite-rgb: 77 92 112;
-  --color-smoke-rgb: 148 163 184;
-  --color-silver-mist-rgb: 203 213 225;
-  --color-snow-rgb: 226 232 240;
-  --color-phosphor-green-rgb: 0 136 204;
-  --color-mint-pulse-rgb: 14 165 233;
-  --color-forest-depth-rgb: 12 74 110;
-  --color-midnight-emerald-rgb: 7 89 133;
-
-  --color-phosphor-green: #0088cc;
-  --color-mint-pulse: #0ea5e9;
-  --color-forest-depth: #0c4a6e;
-  --color-midnight-emerald: #075985;
-  --color-snow: #e2e8f0;
-  --color-silver-mist: #cbd5e1;
-  --color-smoke: #94a3b8;
-  --color-graphite: #4d5c70;
-  --color-slate: #263242;
-  --color-charcoal: #263242;
-  --color-ash: #121820;
-  --color-obsidian: #0b0f14;
-
   /* Typography — Font Families */
   --font-circular: 'Inter', 'Circular', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-source-code-pro: 'JetBrains Mono', 'Source Code Pro', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -96,11 +69,6 @@
   /* Shadows */
   --shadow-sm: rgba(0, 0, 0, 0.25) 0px 4px 12px -2px, rgba(0, 0, 0, 0.18) 0px 2px 6px -2px;
 
-  /* Surfaces */
-  --surface-obsidian-canvas: var(--nvr-bg);
-  --surface-ash-card: var(--nvr-surface);
-  --surface-charcoal-border: var(--nvr-border);
-
   /* Scrollbar */
   --scrollbar-track: #0b0f14;
   --scrollbar-thumb: #263242;
@@ -133,33 +101,6 @@ body.light,
   --nvr-rec: #dc2626;
   --nvr-ok: #16a34a;
   --nvr-warn: #d97706;
-
-  /* Legacy v1 Light Theme Aliases */
-  --color-obsidian-rgb: 241 245 249;
-  --color-ash-rgb: 255 255 255;
-  --color-charcoal-rgb: 203 213 225;
-  --color-slate-rgb: 203 213 225;
-  --color-graphite-rgb: 148 163 184;
-  --color-smoke-rgb: 71 85 105;
-  --color-silver-mist-rgb: 51 65 85;
-  --color-snow-rgb: 15 23 42;
-  --color-phosphor-green-rgb: 2 132 199;
-  --color-mint-pulse-rgb: 14 165 233;
-  --color-forest-depth-rgb: 224 242 254;
-  --color-midnight-emerald-rgb: 186 230 253;
-
-  --color-phosphor-green: #0284c7;
-  --color-mint-pulse: #0ea5e9;
-  --color-forest-depth: #e0f2fe;
-  --color-midnight-emerald: #bae6fd;
-  --color-snow: #0f172a;
-  --color-silver-mist: #334155;
-  --color-smoke: #475569;
-  --color-graphite: #94a3b8;
-  --color-slate: #cbd5e1;
-  --color-charcoal: #cbd5e1;
-  --color-ash: #ffffff;
-  --color-obsidian: #f1f5f9;
 
   --shadow-sm: rgba(15, 23, 42, 0.08) 0px 1px 3px 0px, rgba(15, 23, 42, 0.04) 0px 1px 2px -1px;
 

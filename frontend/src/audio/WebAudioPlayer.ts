@@ -196,7 +196,25 @@ export class WebAudioPlayer {
   private nextPlayTime: number = 0;
 
   /**
-   * Plays live PCM 16-bit signed audio chunks (mono, 24000 Hz) with low latency scheduling.
+   * Plays a tagged binary audio frame `[0x01][slot: u8][i16 PCM LE mono 24kHz]`,
+   * filtering by `expectedSlot` when provided and handling arbitrary byteOffset alignment.
+   */
+  public playTaggedPcmFrame(
+    frame: ArrayBuffer | Uint8Array,
+    expectedSlot?: number,
+    sampleRate: number = 24000
+  ): void {
+    const bytes = frame instanceof Uint8Array ? frame : new Uint8Array(frame);
+    if (bytes.byteLength < 4 || bytes[0] !== 0x01) return;
+
+    const slot = bytes[1];
+    if (expectedSlot !== undefined && slot !== expectedSlot) return;
+
+    this.playPcmChunk(bytes.subarray(2), sampleRate);
+  }
+
+  /**
+   * Plays live PCM 16-bit signed LE audio chunks (mono, 24000 Hz) with low latency scheduling.
    */
   public playPcmChunk(pcmData: ArrayBuffer | Uint8Array, sampleRate: number = 24000): void {
     if (!this.audioContext) {
@@ -208,15 +226,11 @@ export class WebAudioPlayer {
       this.audioContext.resume().catch(() => {});
     }
 
-    const byteLen = pcmData.byteLength;
-    if (byteLen < 2) return;
+    const bytes = pcmData instanceof Uint8Array ? pcmData : new Uint8Array(pcmData);
+    const numSamples = Math.floor(bytes.byteLength / 2);
+    if (numSamples === 0) return;
 
-    const numSamples = Math.floor(byteLen / 2);
-    const int16 = new Int16Array(
-      pcmData instanceof ArrayBuffer ? pcmData : pcmData.buffer,
-      pcmData instanceof ArrayBuffer ? 0 : pcmData.byteOffset,
-      numSamples
-    );
+    const view = new DataView(bytes.buffer, bytes.byteOffset, numSamples * 2);
 
     let buffer: AudioBuffer;
     try {
@@ -227,7 +241,7 @@ export class WebAudioPlayer {
 
     const channel = buffer.getChannelData(0);
     for (let i = 0; i < numSamples; i++) {
-      channel[i] = int16[i] / 32768.0;
+      channel[i] = view.getInt16(i * 2, true) / 32768.0;
     }
 
     let source: AudioBufferSourceNode;

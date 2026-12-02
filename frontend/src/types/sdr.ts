@@ -58,3 +58,34 @@ export interface RadioPreset {
   created_at?: string | null;
   sort_order?: number;
 }
+
+export interface DongleHardwareConfig {
+  device_index?: number;
+  ppm_offset?: number;
+  rf_gain?: number;
+  gain_mode?: string; // 'manual' | 'auto'
+  bias_tee?: number; // 0 | 1
+  direct_sampling?: number; // 0 | 1 | 2
+  sample_rate?: number; // 1024000 | 1536000 | 2048000 | 2400000
+  pre_roll_ms?: number;
+  hang_time_ms?: number;
+}
+
+// 29 standard R820T/R828D tuner gain steps in dB
+export const R820T_GAIN_STEPS = [
+  0.0, 0.9, 1.4, 2.7, 3.7, 7.7, 8.7, 12.5, 14.4, 15.7, 16.6, 19.7, 20.7, 22.9,
+  25.4, 28.0, 29.7, 32.8, 33.8, 36.4, 37.2, 38.6, 40.2, 42.1, 43.4, 43.9, 44.5,
+  48.0, 49.6,
+];
+
+export interface WaterfallBackendSettings {
+  waterfall_fft_size: number;
+  waterfall_size: number;
+  waterfall_compression: 'zstd' | 'none';
+  waterfall_brightness_offset: number;
+  waterfall_colormap: string;
+  waterfall_min_db: number;
+  waterfall_max_db: number;
+  waterfall_auto_range: boolean;
+  waterfall_fps: number;
+}

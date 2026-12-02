@@ -42,23 +42,19 @@ export const HistoryDatePicker: React.FC<HistoryDatePickerProps> = ({
   const [viewYear, setViewYear] = useState<number>(parsedSelected.getFullYear());
   const [viewMonth, setViewMonth] = useState<number>(parsedSelected.getMonth()); // 0-indexed
 
-  // Internal active dates cache if not provided from props
   const [internalActiveDates, setInternalActiveDates] = useState<string[]>([]);
 
-  // Update view when selectedDate changes externally
   useEffect(() => {
     const d = parseDate(selectedDate);
     setViewYear(d.getFullYear());
     setViewMonth(d.getMonth());
   }, [selectedDate]);
 
-  // Fetch active dates for view month if not externally provided
   useEffect(() => {
     if (externalActiveDates && externalActiveDates.length > 0) return;
 
     let isMounted = true;
     const monthStr = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`;
-
     const token = readStoredToken() || '';
     const headers: Record<string, string> = {};
     if (token) {
@@ -72,16 +68,13 @@ export const HistoryDatePicker: React.FC<HistoryDatePickerProps> = ({
           setInternalActiveDates(data);
         }
       })
-      .catch(() => {
-        // Fallback gracefully on network error/mocking
-      });
+      .catch(() => {});
 
     return () => {
       isMounted = false;
     };
   }, [viewYear, viewMonth, externalActiveDates]);
 
-  // Click outside listener to close calendar popover
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
@@ -102,9 +95,8 @@ export const HistoryDatePicker: React.FC<HistoryDatePickerProps> = ({
     onSelectDate(formatDate(new Date()));
   };
 
-  // Calendar rendering calculations
   const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
-  const firstDayOfWeek = new Date(viewYear, viewMonth, 1).getDay(); // 0 is Sunday
+  const firstDayOfWeek = new Date(viewYear, viewMonth, 1).getDay();
 
   const prevMonth = () => {
     if (viewMonth === 0) {
@@ -133,24 +125,24 @@ export const HistoryDatePicker: React.FC<HistoryDatePickerProps> = ({
 
   return (
     <div className={`relative flex flex-col gap-2 ${className}`} ref={popoverRef}>
-      {/* Date Navigation & Shortcuts Bar */}
-      <div className="flex items-center justify-between gap-2 p-1 bg-ash border border-charcoal rounded-cards text-xs font-mono">
+      {/* Date Navigation & Shortcut Bar */}
+      <div className="flex items-center justify-between gap-1.5 p-1 bg-nvr-bg border border-nvr-border rounded-inputs text-xs font-mono">
         <button
           type="button"
           onClick={() => setIsOpen(!isOpen)}
           aria-label="Calendar"
           title="Open Calendar Date Picker"
-          className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-pill border transition-colors cursor-pointer ${
+          className={`flex-1 flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-buttons border transition-colors cursor-pointer ${
             isOpen
-              ? 'bg-phosphor-green/10 border-phosphor-green text-phosphor-green'
-              : 'bg-obsidian border-charcoal hover:border-slate text-snow'
+              ? 'bg-nvr-accent/15 border-nvr-accent text-nvr-accent'
+              : 'bg-nvr-surface border-nvr-border hover:border-nvr-accent text-nvr-text'
           }`}
         >
-          <Calendar className="w-3.5 h-3.5 text-phosphor-green" />
-          <span className="font-semibold text-silver-mist hover:text-snow">{selectedDate}</span>
+          <Calendar className="w-3.5 h-3.5 text-nvr-accent" />
+          <span className="font-semibold">{selectedDate}</span>
           {activeDatesSet.has(selectedDate) && (
             <span
-              className="w-2 h-2 rounded-full bg-phosphor-green shadow-[0_0_6px_#3ecf8e]"
+              className="w-2 h-2 rounded-full bg-nvr-ok"
               title="Contains Transmissions"
             />
           )}
@@ -161,10 +153,10 @@ export const HistoryDatePicker: React.FC<HistoryDatePickerProps> = ({
           onClick={handleGoToday}
           aria-label="Today"
           title="Jump to Today"
-          className={`px-3 py-1.5 rounded-pill border text-xs font-mono transition-colors cursor-pointer ${
+          className={`px-2.5 py-1 rounded-buttons border text-xs font-mono transition-colors cursor-pointer ${
             selectedDate === todayStr
-              ? 'bg-phosphor-green/20 border-phosphor-green text-phosphor-green font-medium'
-              : 'bg-obsidian border-charcoal hover:border-slate text-silver-mist hover:text-snow'
+              ? 'bg-nvr-accent/20 border-nvr-accent text-nvr-accent font-semibold'
+              : 'bg-nvr-surface border-nvr-border hover:border-nvr-accent text-nvr-muted hover:text-nvr-text'
           }`}
         >
           Today
@@ -173,32 +165,30 @@ export const HistoryDatePicker: React.FC<HistoryDatePickerProps> = ({
 
       {/* Calendar Popover */}
       {isOpen && (
-        <div className="absolute left-0 top-full mt-2 w-72 bg-ash border border-charcoal rounded-cards shadow-2xl p-3.5 z-50 select-none animate-in fade-in zoom-in-95 duration-100">
-          {/* Calendar Header: Month/Year navigation */}
-          <div className="flex items-center justify-between mb-3 pb-2 border-b border-charcoal">
+        <div className="absolute right-0 top-full mt-2 w-72 bg-nvr-surface border border-nvr-border rounded-cards shadow-sm p-3.5 z-50 select-none">
+          <div className="flex items-center justify-between mb-3 pb-2 border-b border-nvr-border">
             <button
               type="button"
               onClick={prevMonth}
               aria-label="Previous Month"
-              className="p-1.5 rounded-pill hover:bg-obsidian text-silver-mist hover:text-snow border border-transparent hover:border-charcoal transition-colors cursor-pointer"
+              className="p-1.5 rounded-buttons hover:bg-nvr-elevated text-nvr-muted hover:text-nvr-text border border-transparent hover:border-nvr-border transition-colors cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
-            <span className="text-xs font-medium font-mono text-snow">
+            <span className="text-xs font-medium font-mono text-nvr-text">
               {monthNames[viewMonth]} {viewYear}
             </span>
             <button
               type="button"
               onClick={nextMonth}
               aria-label="Next Month"
-              className="p-1.5 rounded-pill hover:bg-obsidian text-silver-mist hover:text-snow border border-transparent hover:border-charcoal transition-colors cursor-pointer"
+              className="p-1.5 rounded-buttons hover:bg-nvr-elevated text-nvr-muted hover:text-nvr-text border border-transparent hover:border-nvr-border transition-colors cursor-pointer"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
 
-          {/* Weekday headers */}
-          <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-mono text-smoke mb-1.5">
+          <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-mono text-nvr-muted mb-1.5">
             <span>Su</span>
             <span>Mo</span>
             <span>Tu</span>
@@ -208,14 +198,11 @@ export const HistoryDatePicker: React.FC<HistoryDatePickerProps> = ({
             <span>Sa</span>
           </div>
 
-          {/* Days grid */}
           <div className="grid grid-cols-7 gap-1">
-            {/* Blank leading days */}
             {Array.from({ length: firstDayOfWeek }).map((_, i) => (
               <div key={`blank-${i}`} className="h-8" />
             ))}
 
-            {/* Days of current month */}
             {Array.from({ length: daysInMonth }).map((_, i) => {
               const day = i + 1;
               const dateStr = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}-${String(
@@ -238,20 +225,19 @@ export const HistoryDatePicker: React.FC<HistoryDatePickerProps> = ({
                   }}
                   className={`h-8 rounded-inputs relative flex flex-col items-center justify-center text-xs font-mono transition-colors ${
                     isFuture
-                      ? 'opacity-25 text-smoke/50 cursor-not-allowed pointer-events-none'
+                      ? 'opacity-30 text-nvr-muted cursor-not-allowed pointer-events-none'
                       : isSelected
-                      ? 'bg-forest-depth border border-phosphor-green text-snow font-bold cursor-pointer'
+                      ? 'bg-nvr-accent/20 border border-nvr-accent text-nvr-text font-bold cursor-pointer'
                       : isToday
-                      ? 'bg-obsidian border border-slate text-phosphor-green font-semibold hover:border-phosphor-green cursor-pointer'
-                      : 'hover:bg-obsidian text-silver-mist hover:text-snow cursor-pointer'
+                      ? 'bg-nvr-elevated border border-nvr-border text-nvr-accent font-semibold hover:border-nvr-accent cursor-pointer'
+                      : 'hover:bg-nvr-elevated text-nvr-muted hover:text-nvr-text cursor-pointer'
                   }`}
                 >
                   <span>{day}</span>
-                  {/* Distinct Phosphor Green Dot for days with recordings */}
                   {hasRecordings && !isFuture && (
                     <span
                       aria-label="has-recording"
-                      className="absolute bottom-1 w-1.5 h-1.5 rounded-full bg-phosphor-green shadow-[0_0_4px_#3ecf8e]"
+                      className="absolute bottom-1 w-1.5 h-1.5 rounded-full bg-nvr-ok"
                     />
                   )}
                 </button>
@@ -259,10 +245,9 @@ export const HistoryDatePicker: React.FC<HistoryDatePickerProps> = ({
             })}
           </div>
 
-          {/* Footer legend */}
-          <div className="mt-3 pt-2 border-t border-charcoal flex items-center justify-between text-[10px] font-mono text-smoke">
+          <div className="mt-3 pt-2 border-t border-nvr-border flex items-center justify-between text-[10px] font-mono text-nvr-muted">
             <div className="flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-phosphor-green inline-block" />
+              <span className="w-1.5 h-1.5 rounded-full bg-nvr-ok inline-block" />
               <span>Recorded Calls</span>
             </div>
             <button
@@ -271,7 +256,7 @@ export const HistoryDatePicker: React.FC<HistoryDatePickerProps> = ({
                 onSelectDate(todayStr);
                 setIsOpen(false);
               }}
-              className="text-phosphor-green hover:underline cursor-pointer"
+              className="text-nvr-accent hover:underline cursor-pointer"
             >
               Jump to Today
             </button>

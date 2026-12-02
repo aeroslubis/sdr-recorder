@@ -9,11 +9,6 @@ export type WaterfallColormap =
   | 'phosphor'
   | 'grayscale';
 
-// Legacy v1 spectrum types (retained until v1 spectrum component is replaced in Tasks 9-10)
-export type SpectrumColorMap = 'phosphor' | 'cyan' | 'amber' | 'monochrome';
-export type SpectrumFps = 60 | 30 | 15;
-export type SpectrumDecay = 'fast' | 'normal' | 'slow' | 'off';
-
 export type TimeFormat = '24h' | '12h';
 export type TimelineDensity = 'standard' | 'compact';
 
@@ -27,12 +22,6 @@ export interface UiSettings {
   waterfallContrast: number;
   waterfallZoom: number;
   waterfallFps: number;
-
-  // Legacy v1 Live Spectrum settings (retained temporarily for un-migrated v1 components)
-  spectrumColorMap: SpectrumColorMap;
-  spectrumFps: SpectrumFps;
-  spectrumDecay: SpectrumDecay;
-  spectrumPassband: boolean;
 
   // General Interface & Audio
   timeFormat: TimeFormat;
@@ -51,11 +40,6 @@ export const DEFAULT_UI_SETTINGS: UiSettings = {
   waterfallContrast: 1.0,
   waterfallZoom: 1,
   waterfallFps: 20,
-
-  spectrumColorMap: 'phosphor',
-  spectrumFps: 30,
-  spectrumDecay: 'normal',
-  spectrumPassband: true,
 
   timeFormat: '24h',
   showSeconds: true,

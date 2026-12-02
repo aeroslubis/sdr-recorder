@@ -1,0 +1,498 @@
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
+import { vi } from 'vitest';
+import { ThemeProvider } from '../context/ThemeContext';
+import { UiSettingsProvider } from '../context/UiSettingsContext';
+import { SettingsModal } from '../components/SettingsModal';
+import { DashboardLayout } from '../components/DashboardLayout';
+
+const mockPlayTaggedPcmFrame = vi.fn();
+
+vi.mock('../context/AuthContext', () => ({
+  useAuth: () => ({
+    user: { id: 1, username: 'admin' },
+    token: 'test-jwt-token',
+    login: vi.fn(),
+    logout: vi.fn(),
+    isAuthenticated: true,
+    isLoading: false,
+  }),
+}));
+
+vi.mock('../audio/WebAudioPlayer', () => ({
+  WebAudioPlayer: class MockWebAudioPlayer {
+    onStateChange = vi.fn();
+    onTimeUpdate = vi.fn();
+    onEnded = vi.fn();
+    playUrl = vi.fn().mockResolvedValue(undefined);
+    pause = vi.fn();
+    stop = vi.fn();
+    resumeContext = vi.fn().mockResolvedValue(undefined);
+    setVolume = vi.fn();
+    setPlaybackRate = vi.fn();
+    setDspFilter = vi.fn();
+    playPcmChunk = vi.fn();
+    playTaggedPcmFrame = mockPlayTaggedPcmFrame;
+    getAnalyser = vi.fn().mockReturnValue(null);
+  },
+}));
+
+function build0x02Frame(centerFreqHz: number, sampleRate: number, bins: Uint8Array): Uint8Array {
+  const buf = new ArrayBuffer(24 + bins.length);
+  const view = new DataView(buf);
+  view.setUint8(0, 0x02);
+  view.setBigUint64(1, BigInt(centerFreqHz), true);
+  view.setUint32(9, sampleRate, true);
+  view.setFloat32(13, -110.0, true);
+  view.setFloat32(17, -10.0, true);
+  view.setUint16(21, bins.length, true);
+  view.setUint8(23, 0);
+  const out = new Uint8Array(buf);
+  out.set(bins, 24);
+  return out;
+}
+
+function build0x01PcmFrame(slot: number, samples: number[]): Uint8Array {
+  const buf = new ArrayBuffer(2 + samples.length * 2);
+  const view = new DataView(buf);
+  view.setUint8(0, 0x01);
+  view.setUint8(1, slot);
+  samples.forEach((s, i) => view.setInt16(2 + i * 2, s, true));
+  return new Uint8Array(buf);
+}
+
+describe('Task 10: 7-Tab SettingsModal & Single-Screen NVR DashboardLayout', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    document.documentElement.classList.remove('dark', 'light');
+    document.documentElement.removeAttribute('data-theme');
+    mockPlayTaggedPcmFrame.mockClear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  test('test_settings_modal_has_all_7_tabs_and_validates_3_freq_channel', async () => {
+    const onSavePreset = vi.fn();
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === '/api/radio/devices') {
+        return new Response(
+          JSON.stringify([{ index: 0, name: 'RTL2838UHIDIR #0', available: true }]),
+          { status: 200 }
+        );
+      }
+      if (url === '/api/system/time') {
+        return new Response(
+          JSON.stringify({
+            timezone: 'UTC',
+            configured_timezone: 'auto',
+            tz_abbreviation: 'UTC',
+            server_time_formatted: '2026-12-02 12:00:00',
+            utc_offset_str: 'UTC+00:00',
+            supported_timezones: ['auto', 'UTC'],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    render(
+      <ThemeProvider>
+        <UiSettingsProvider>
+          <SettingsModal
+            isOpen={true}
+            initialTab="dongle"
+            onClose={vi.fn()}
+            onSaveDongle={vi.fn()}
+            onSaveStorage={vi.fn()}
+            onChangePassword={vi.fn()}
+            presets={[]}
+            onSavePreset={onSavePreset}
+            initialDongleConfig={{
+              device_index: 0,
+              ppm_offset: 0,
+              rf_gain: 38.6,
+              gain_mode: 'manual',
+              bias_tee: 0,
+              direct_sampling: 0,
+              sample_rate: 2048000,
+              pre_roll_ms: 500,
+              hang_time_ms: 800,
+            }}
+          />
+        </UiSettingsProvider>
+      </ThemeProvider>
+    );
+
+    // All 7 tabs exist; Logs tab must NOT exist
+    expect(screen.getByRole('tab', { name: /^dongle$/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^channels$/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^waterfall$/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^recording$/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^storage$/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^password$/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^interface$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /logs/i })).toBeNull();
+
+    // Verify Waterfall tab renders NovaSDR waterfall controls
+    fireEvent.click(screen.getByRole('tab', { name: /^waterfall$/i }));
+    expect(screen.getByLabelText(/fft size/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/waterfall width/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/compression/i)).toBeInTheDocument();
+
+    // Switch to Channels tab and create a 3-frequency channel (434.650 / 434.750 / 434.850 MHz)
+    fireEvent.click(screen.getByRole('tab', { name: /^channels$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /add new channel/i }));
+
+    fireEvent.change(screen.getByPlaceholderText(/e\.g\. tower 1/i), {
+      target: { value: 'UHF Trio' },
+    });
+    fireEvent.change(screen.getByLabelText(/category/i), {
+      target: { value: 'Ham' },
+    });
+
+    // Add 2 more sub-frequency rows (total 3)
+    fireEvent.click(screen.getByRole('button', { name: /add frequency/i }));
+    fireEvent.click(screen.getByRole('button', { name: /add frequency/i }));
+
+    const freqInputs = screen.getAllByLabelText(/sub-channel frequency/i);
+    expect(freqInputs).toHaveLength(3);
+
+    fireEvent.change(freqInputs[0], { target: { value: '434.650' } });
+    fireEvent.change(freqInputs[1], { target: { value: '434.750' } });
+    fireEvent.change(freqInputs[2], { target: { value: '434.850' } });
+
+    const modSelects = screen.getAllByLabelText(/sub-channel modulation/i);
+    modSelects.forEach((sel) => fireEvent.change(sel, { target: { value: 'NFM' } }));
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    const saveBtn = screen.getByRole('button', { name: /save channel/i });
+    expect(saveBtn).not.toBeDisabled();
+    fireEvent.click(saveBtn);
+
+    expect(onSavePreset).toHaveBeenCalledTimes(1);
+    expect(onSavePreset).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'UHF Trio',
+        category: 'Ham',
+        frequency_hz: 434650000,
+        modulation: 'NFM',
+        frequencies: [
+          expect.objectContaining({ frequency_hz: 434650000, modulation: 'NFM' }),
+          expect.objectContaining({ frequency_hz: 434750000, modulation: 'NFM' }),
+          expect.objectContaining({ frequency_hz: 434850000, modulation: 'NFM' }),
+        ],
+      })
+    );
+
+    onSavePreset.mockClear();
+
+    // Now test RTL-SDR bandwidth-span error for [118.200, 434.650] MHz
+    fireEvent.click(screen.getByRole('button', { name: /add new channel/i }));
+    fireEvent.change(screen.getByPlaceholderText(/e\.g\. tower 1/i), {
+      target: { value: 'Invalid Wide Span' },
+    });
+    fireEvent.change(screen.getByLabelText(/category/i), {
+      target: { value: 'General' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /add frequency/i }));
+
+    const invalidFreqInputs = screen.getAllByLabelText(/sub-channel frequency/i);
+    fireEvent.change(invalidFreqInputs[0], { target: { value: '118.200' } });
+    fireEvent.change(invalidFreqInputs[1], { target: { value: '434.650' } });
+
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent(/bandwidth|span/i);
+
+    const blockedSaveBtn = screen.getByRole('button', { name: /save channel/i });
+    expect(blockedSaveBtn).toBeDisabled();
+    fireEvent.click(blockedSaveBtn);
+    expect(onSavePreset).not.toHaveBeenCalled();
+  });
+
+  test('test_settings_interface_tab_switches_night_and_light_mode', () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }));
+
+    render(
+      <ThemeProvider>
+        <UiSettingsProvider>
+          <SettingsModal
+            isOpen={true}
+            initialTab="interface"
+            onClose={vi.fn()}
+            onSaveDongle={vi.fn()}
+            onSaveStorage={vi.fn()}
+            onChangePassword={vi.fn()}
+            presets={[]}
+          />
+        </UiSettingsProvider>
+      </ThemeProvider>
+    );
+
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+
+    const lightModeBtn = screen.getByRole('button', { name: /light mode/i });
+    fireEvent.click(lightModeBtn);
+    expect(document.documentElement.classList.contains('light')).toBe(true);
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+
+    const nightModeBtn = screen.getByRole('button', { name: /night mode/i });
+    fireEvent.click(nightModeBtn);
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    expect(document.documentElement.classList.contains('light')).toBe(false);
+  });
+
+  test('test_dashboard_renders_single_screen_control_room_and_handles_ws_binary', async () => {
+    const sentWsMessages: string[] = [];
+    let activeSocket: any = null;
+
+    class MockWebSocket {
+      static OPEN = 1;
+      static CLOSED = 3;
+      readyState = 1;
+      binaryType = 'blob';
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: any }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      send = vi.fn((msg: string) => {
+        sentWsMessages.push(msg);
+      });
+      close = vi.fn();
+
+      constructor(_url: string) {
+        activeSocket = this;
+      }
+    }
+
+    vi.stubGlobal('WebSocket', MockWebSocket as any);
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/radio/status')) {
+        return new Response(
+          JSON.stringify({
+            frequency_hz: 434650000,
+            modulation: 'NFM',
+            squelch_threshold: -45,
+            rf_gain: 38.6,
+            ppm_offset: 0,
+            sample_rate: 2048000,
+            hardware_connected: true,
+            focused_slot: 0,
+            active_channel_id: 7,
+            active_channel_name: 'UHF Trio',
+            tuner_center_hz: 434750000,
+            channels: [
+              {
+                slot: 0,
+                name: 'UHF-1',
+                frequency_hz: 434650000,
+                modulation: 'NFM',
+                squelch_threshold: -45,
+                rf_rssi_dbfs: -62,
+                squelch_metric_dbfs: -60,
+                squelch_open: false,
+                recording: false,
+                state: 'CLOSED',
+              },
+              {
+                slot: 1,
+                name: 'UHF-2',
+                frequency_hz: 434750000,
+                modulation: 'NFM',
+                squelch_threshold: -45,
+                rf_rssi_dbfs: -38,
+                squelch_metric_dbfs: -36,
+                squelch_open: true,
+                recording: true,
+                state: 'OPEN',
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/api/radio/presets')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 7,
+              name: 'UHF Trio',
+              category: 'Ham',
+              frequency_hz: 434650000,
+              modulation: 'NFM',
+              squelch_threshold: -45,
+              frequencies: [
+                { slot: 0, name: 'UHF-1', frequency_hz: 434650000, modulation: 'NFM', squelch_threshold: -45 },
+                { slot: 1, name: 'UHF-2', frequency_hz: 434750000, modulation: 'NFM', squelch_threshold: -45 },
+              ],
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/api/system/stats')) {
+        return new Response(
+          JSON.stringify({
+            hardware_connected: true,
+            is_running: true,
+            is_recording: false,
+            cpu_percent: 22.5,
+            memory: { percent: 48.0, used_bytes: 1024, total_bytes: 2048 },
+            storage: { used_gb: 12.4, total_gb: 100.0, free_gb: 87.6, percent: 12.4 },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/api/system/time')) {
+        return new Response(
+          JSON.stringify({
+            server_time_formatted: '2026-12-02 15:30:00',
+            tz_abbreviation: 'UTC',
+            server_time_iso: '2026-12-02T15:30:00Z',
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/api/system/settings')) {
+        return new Response(
+          JSON.stringify({
+            retention_days: 14,
+            max_disk_usage_percent: 90,
+            audio_format: 'opus',
+            waterfall_fft_size: 16384,
+            waterfall_size: 1024,
+            waterfall_compression: 'zstd',
+            waterfall_brightness_offset: 0,
+            waterfall_colormap: 'turbo',
+            waterfall_min_db: -105,
+            waterfall_max_db: -15,
+            waterfall_auto_range: 1,
+            waterfall_fps: 20,
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/api/recordings/active-dates')) {
+        return new Response(JSON.stringify(['2026-12-02']), { status: 200 });
+      }
+      if (url.includes('/api/recordings/timeline')) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.includes('/api/recordings')) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    render(
+      <ThemeProvider>
+        <UiSettingsProvider>
+          <DashboardLayout />
+        </UiSettingsProvider>
+      </ThemeProvider>
+    );
+
+    // No hidden mobile tab navigation
+    expect(screen.queryByRole('navigation', { name: /mobile navigation/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /timeline tab/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /history tab/i })).not.toBeInTheDocument();
+
+    // All 3 columns rendered simultaneously
+    expect(screen.getByText(/active sub-channels/i)).toBeInTheDocument();
+    expect(screen.getByText(/channel directory/i)).toBeInTheDocument();
+    expect(screen.getByText(/rf waterfall/i)).toBeInTheDocument();
+    expect(screen.getByTestId('waterfall-canvas')).toBeInTheDocument();
+    expect(screen.getByTestId('timeline-canvas')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /play/i })).toBeInTheDocument();
+    expect(screen.getByText(/call log history/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /calendar/i })).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(screen.getByText(/CPU 23%/i)).toBeInTheDocument();
+    });
+
+    // Trigger WebSocket open and verify auth + set_waterfall messages
+    expect(activeSocket).not.toBeNull();
+    act(() => {
+      activeSocket.onopen?.();
+    });
+    expect(sentWsMessages.some((m) => m.includes('"type":"auth"') && m.includes('test-jwt-token'))).toBe(true);
+    expect(sentWsMessages.some((m) => m.includes('"type":"set_waterfall"') && m.includes('true'))).toBe(true);
+
+    // Push JSON TelemetryPayload over WebSocket with focused_slot = 1
+    act(() => {
+      activeSocket.onmessage?.({
+        data: JSON.stringify({
+          type: 'telemetry',
+          active_channel_id: 7,
+          active_channel_name: 'UHF Trio',
+          tuner_center_hz: 434750000,
+          sample_rate: 2048000,
+          hardware_connected: true,
+          focused_slot: 1,
+          rf_rssi_dbfs: -38,
+          squelch_metric_dbfs: -36,
+          rssi_dbfs: -36,
+          squelch_open: true,
+          recording: true,
+          state: 'OPEN',
+          frequency_hz: 434750000,
+          modulation: 'NFM',
+          channels: [
+            {
+              slot: 0,
+              name: 'UHF-1',
+              frequency_hz: 434650000,
+              modulation: 'NFM',
+              squelch_threshold: -45,
+              rf_rssi_dbfs: -62,
+              squelch_metric_dbfs: -60,
+              squelch_open: false,
+              recording: false,
+              state: 'CLOSED',
+            },
+            {
+              slot: 1,
+              name: 'UHF-2',
+              frequency_hz: 434750000,
+              modulation: 'NFM',
+              squelch_threshold: -45,
+              rf_rssi_dbfs: -38,
+              squelch_metric_dbfs: -36,
+              squelch_open: true,
+              recording: true,
+              state: 'OPEN',
+            },
+          ],
+        }),
+      });
+    });
+
+    expect(screen.getAllByText('REC').length).toBeGreaterThanOrEqual(1);
+
+    // Push binary 0x01 PCM frame for slot 1 and binary 0x02 waterfall frame
+    const pcmFrame = build0x01PcmFrame(1, [100, -100, 200, -200]);
+    const wfFrame = build0x02Frame(434750000, 2048000, new Uint8Array([10, 40, 120, 220]));
+
+    act(() => {
+      activeSocket.onmessage?.({ data: pcmFrame.buffer });
+      activeSocket.onmessage?.({ data: wfFrame.buffer });
+    });
+
+    expect(mockPlayTaggedPcmFrame).toHaveBeenCalledWith(expect.any(Uint8Array), 1, 24000);
+
+    // Toggle Live Audio Unsquelch button -> sends set_unsquelched over WS
+    fireEvent.click(screen.getByRole('button', { name: /live audio unsquelch/i }));
+    expect(
+      sentWsMessages.some((m) => m.includes('"type":"set_unsquelched"') && m.includes('true'))
+    ).toBe(true);
+
+    vi.unstubAllGlobals();
+  });
+});

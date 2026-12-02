@@ -61,7 +61,7 @@ describe('Timeline Scrubber & Math Projection', () => {
 
     // Switching presets
     fireEvent.click(screen.getByRole('button', { name: '1h' }));
-    expect(screen.getByRole('button', { name: '1h' })).toHaveClass('bg-phosphor-green');
+    expect(screen.getByRole('button', { name: '1h' })).toHaveClass('bg-nvr-accent');
 
     // Pan buttons
     fireEvent.click(screen.getByRole('button', { name: /Pan Right/i }));
@@ -152,8 +152,8 @@ describe('PlaybackControls Component', () => {
     );
 
     expect(mockCtx.fillRect).toHaveBeenCalled();
-    // In light theme, background should be #f8fafc
-    expect(fillStyles[0]).toBe('#f8fafc');
+    // In light theme, background should be #f1f5f9
+    expect(fillStyles[0]).toBe('#f1f5f9');
 
     fillStyles.length = 0;
     rerender(
@@ -165,7 +165,7 @@ describe('PlaybackControls Component', () => {
         theme="dark"
       />
     );
-    expect(fillStyles[0]).toBe('#121212');
+    expect(fillStyles[0]).toBe('#0b0f14');
   });
 });
 
@@ -189,5 +189,54 @@ describe('WebAudioPlayer DSP Engine', () => {
     player.stop();
 
     player.destroy();
+  });
+
+  test('playTaggedPcmFrame handles unaligned byteOffset and filters by expectedSlot', () => {
+    const mockChannelData = new Float32Array(2);
+    const mockBuffer = {
+      duration: 2 / 24000,
+      getChannelData: vi.fn(() => mockChannelData),
+    };
+    const mockSource = {
+      buffer: null as any,
+      connect: vi.fn(),
+      start: vi.fn(),
+    };
+    const createBufferSpy = vi.fn(() => mockBuffer);
+    const createBufferSourceSpy = vi.fn(() => mockSource);
+
+    const OrigAudioCtx = (globalThis as any).AudioContext;
+    (globalThis as any).AudioContext = class extends OrigAudioCtx {
+      createBuffer = createBufferSpy;
+      createBufferSource = createBufferSourceSpy;
+    };
+
+    try {
+      const player = new WebAudioPlayer();
+
+      // Create buffer with odd byteOffset (offset=1) holding [0x01][slot=1][16384 LE, -16384 LE]
+      const backing = new ArrayBuffer(1 + 2 + 4);
+      const view = new DataView(backing);
+      view.setUint8(1, 0x01);
+      view.setUint8(2, 1);
+      view.setInt16(3, 16384, true);
+      view.setInt16(5, -16384, true);
+      const unalignedSlice = new Uint8Array(backing, 1, 6);
+
+      // Wrong slot -> ignored
+      player.playTaggedPcmFrame(unalignedSlice, 0, 24000);
+      expect(createBufferSpy).not.toHaveBeenCalled();
+
+      // Matching slot -> decoded safely despite odd byteOffset + 2-byte header
+      player.playTaggedPcmFrame(unalignedSlice, 1, 24000);
+      expect(createBufferSpy).toHaveBeenCalledWith(1, 2, 24000);
+      expect(mockChannelData[0]).toBeCloseTo(0.5, 4);
+      expect(mockChannelData[1]).toBeCloseTo(-0.5, 4);
+      expect(mockSource.start).toHaveBeenCalled();
+
+      player.destroy();
+    } finally {
+      (globalThis as any).AudioContext = OrigAudioCtx;
+    }
   });
 });
