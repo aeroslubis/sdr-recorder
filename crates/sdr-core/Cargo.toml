@@ -1,0 +1,28 @@
+[package]
+name = "sdr-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1"
+bcrypt = "0.16"
+chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = { version = "0.10", features = ["serde"] }
+dotenvy = "0.15"
+flacenc = "0.4"
+hound = "3.5"
+num-complex = "0.4"
+rusqlite = { version = "0.32", features = ["bundled"] }
+rustfft = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+zstd = "0.13"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints.cargo]
+# Tasks 3 and 5 consume rustfft, zstd, hound, flacenc, and chrono-tz declared here per workspace setup.
+unused_dependencies = "allow"
