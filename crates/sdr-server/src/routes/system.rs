@@ -149,8 +149,16 @@ async fn update_settings(
     let updated = {
         let conn = state.open_db()?;
         let current = get_system_settings(&conn).unwrap_or_default();
-        let updated = merge_and_validate_settings(&current, payload)?;
+        merge_and_validate_settings(&current, payload)?
+    };
 
+    state
+        .receiver
+        .update_system_settings(updated.clone())
+        .await?;
+
+    {
+        let conn = state.open_db()?;
         conn.execute(
             "INSERT INTO system_settings (
                 id, retention_days, max_disk_usage_percent, audio_format,
@@ -202,13 +210,7 @@ async fn update_settings(
                 updated.waterfall_fps,
             ],
         )?;
-        updated
-    };
-
-    state
-        .receiver
-        .update_system_settings(updated.clone())
-        .await?;
+    }
 
     Ok(Json(serialize_settings_without_id(&updated)))
 }

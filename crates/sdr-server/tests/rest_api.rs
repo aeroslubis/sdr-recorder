@@ -30,6 +30,7 @@ struct MockCalls {
 #[derive(Debug, Clone)]
 struct MockReceiverController {
     hardware_connected: bool,
+    fail_mutations: Arc<Mutex<bool>>,
     calls: Arc<Mutex<MockCalls>>,
 }
 
@@ -37,8 +38,13 @@ impl MockReceiverController {
     fn new(hardware_connected: bool) -> Self {
         Self {
             hardware_connected,
+            fail_mutations: Arc::new(Mutex::new(false)),
             calls: Arc::new(Mutex::new(MockCalls::default())),
         }
+    }
+
+    fn set_fail_mutations(&self, fail: bool) {
+        *self.fail_mutations.lock().expect("lock fail_mutations") = fail;
     }
 }
 
@@ -64,6 +70,9 @@ impl ReceiverController for MockReceiverController {
         config: RadioConfig,
         channels: Vec<ActiveChannelSlot>,
     ) -> anyhow::Result<()> {
+        if *self.fail_mutations.lock().expect("lock fail_mutations") {
+            anyhow::bail!("simulated hardware apply_radio_config failure");
+        }
         self.calls
             .lock()
             .expect("lock calls")
@@ -73,6 +82,9 @@ impl ReceiverController for MockReceiverController {
     }
 
     async fn set_focus(&self, slot: u8) -> anyhow::Result<()> {
+        if *self.fail_mutations.lock().expect("lock fail_mutations") {
+            anyhow::bail!("simulated hardware set_focus failure");
+        }
         self.calls
             .lock()
             .expect("lock calls")
@@ -881,4 +893,318 @@ async fn test_radio_v1_compat_channels_and_system_endpoints() {
     assert_eq!(status, StatusCode::OK);
     let sys_settings: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(sys_settings["waterfall_fft_size"], 16384);
+}
+
+#[tokio::test]
+async fn test_reset_admin_password_resets_to_default_and_errors_if_missing() {
+    let h = TestHarness::new(false);
+    let token = h.login("admin", "12345", false).await;
+
+    // Change password away from default
+    let (status, _, _) = h
+        .request(
+            Method::POST,
+            "/api/auth/change-password",
+            Some(&token),
+            Some(json!({"old_password": "12345", "new_password": "custom-secret"})),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Old default password no longer works
+    let (status, _, _) = h
+        .request(
+            Method::POST,
+            "/api/auth/login",
+            None,
+            Some(json!({"username": "admin", "password": "12345"})),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Reset admin password back to DEFAULT_ADMIN_PASSWORD ("12345")
+    auth::reset_admin_password(&h.config).expect("reset_admin_password succeeds");
+
+    // Default password works again; custom password fails
+    let _ = h.login("admin", "12345", false).await;
+    let (status, _, _) = h
+        .request(
+            Method::POST,
+            "/api/auth/login",
+            None,
+            Some(json!({"username": "admin", "password": "custom-secret"})),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Missing admin user returns an error
+    let mut missing_cfg = h.config.clone();
+    missing_cfg.default_admin_username = "nonexistent-admin".to_string();
+    assert!(auth::reset_admin_password(&missing_cfg).is_err());
+}
+
+#[tokio::test]
+async fn test_non_utc_timezone_day_boundaries_and_multi_chunk_streaming() {
+    let h = TestHarness::new(false);
+    let token = h.login("admin", "12345", false).await;
+
+    // Set server_timezone to Asia/Tokyo (+09:00)
+    let (status, _, bytes) = h
+        .request(
+            Method::POST,
+            "/api/system/settings",
+            Some(&token),
+            Some(json!({ "server_timezone": "Asia/Tokyo" })),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap()["server_timezone"],
+        "Asia/Tokyo"
+    );
+
+    // Create a 150 KiB test audio file to exercise multi-chunk (>64 KiB) async streaming
+    let date_dir = h.config.recordings_dir.join("2026-12-02");
+    fs::create_dir_all(&date_dir).expect("create date dir");
+    let big_wav = date_dir.join("ch_118200000_20261202_013000.wav");
+    let big_bytes: Vec<u8> = (0..150_000usize).map(|i| (i % 251) as u8).collect();
+    fs::write(&big_wav, &big_bytes).expect("write big wav");
+
+    let (rec_jst_dec2, rec_jst_dec1): (i64, i64) = {
+        let conn = open_connection(&h.config.db_path).expect("open db");
+        // 2026-12-01T16:30:00Z == 2026-12-02T01:30:00+09:00 (90 min into Dec 2 JST)
+        conn.execute(
+            "INSERT INTO transmissions (
+                start_time, end_time, duration_sec, frequency_hz, modulation,
+                peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
+             ) VALUES (
+                '2026-12-01T16:30:00+00:00', '2026-12-01T16:30:10+00:00', 10.0,
+                118200000, 'AM', -36.0, ?1, 150000, 0, 'jst dec2'
+             )",
+            rusqlite::params![big_wav.to_string_lossy().as_ref()],
+        )
+        .expect("insert dec2 jst recording");
+        let id_a = conn.last_insert_rowid();
+
+        // 2026-12-01T14:30:00Z == 2026-12-01T23:30:00+09:00 (23h30m into Dec 1 JST)
+        conn.execute(
+            "INSERT INTO transmissions (
+                start_time, end_time, duration_sec, frequency_hz, modulation,
+                peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
+             ) VALUES (
+                '2026-12-01T14:30:00+00:00', '2026-12-01T14:30:05+00:00', 5.0,
+                118200000, 'AM', -40.0, ?1, 150000, 0, 'jst dec1'
+             )",
+            rusqlite::params![big_wav.to_string_lossy().as_ref()],
+        )
+        .expect("insert dec1 jst recording");
+        let id_b = conn.last_insert_rowid();
+        (id_a, id_b)
+    };
+
+    // Active dates reflect JST local dates (both 2026-12-01 and 2026-12-02)
+    let (status, _, bytes) = h
+        .request(
+            Method::GET,
+            "/api/recordings/active-dates?month=2026-12",
+            Some(&token),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap(),
+        json!(["2026-12-01", "2026-12-02"])
+    );
+
+    // Timeline for 2026-12-02 JST returns only rec_jst_dec2 at 01:30 JST (5_400_000 ms)
+    let (status, _, bytes) = h
+        .request(
+            Method::GET,
+            "/api/recordings/timeline?date=2026-12-02",
+            Some(&token),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let tl_dec2: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(tl_dec2.as_array().unwrap().len(), 1);
+    assert_eq!(tl_dec2[0]["id"], rec_jst_dec2);
+    assert_eq!(tl_dec2[0]["start_ms"], 90 * 60 * 1000);
+
+    // Timeline for 2026-12-01 JST returns only rec_jst_dec1 at 23:30 JST (84_600_000 ms)
+    let (status, _, bytes) = h
+        .request(
+            Method::GET,
+            "/api/recordings/timeline?date=2026-12-01",
+            Some(&token),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let tl_dec1: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(tl_dec1.as_array().unwrap().len(), 1);
+    assert_eq!(tl_dec1[0]["id"], rec_jst_dec1);
+    assert_eq!(tl_dec1[0]["start_ms"], (23 * 3600 + 30 * 60) * 1000);
+
+    // GET /api/recordings?date=2026-12-02 returns only rec_jst_dec2 with +09:00 timestamp
+    let (status, headers, bytes) = h
+        .request(
+            Method::GET,
+            "/api/recordings?date=2026-12-02",
+            Some(&token),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers.get("X-Total-Count").unwrap(), "1");
+    let recs_dec2: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(recs_dec2.as_array().unwrap().len(), 1);
+    assert_eq!(recs_dec2[0]["id"], rec_jst_dec2);
+    assert_eq!(recs_dec2[0]["start_time"], "2026-12-02T01:30:00+09:00");
+
+    // Multi-chunk full download (>64 KiB) and cross-chunk Range request
+    let (status, _, bytes) = h
+        .request(
+            Method::GET,
+            &format!("/api/recordings/{rec_jst_dec2}/audio"),
+            Some(&token),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bytes, big_bytes);
+
+    let (status, headers, bytes) = h
+        .request(
+            Method::GET,
+            &format!("/api/recordings/{rec_jst_dec2}/audio"),
+            Some(&token),
+            None,
+            &[("Range", "bytes=60000-139999")],
+        )
+        .await;
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        headers.get("Content-Range").unwrap(),
+        "bytes 60000-139999/150000"
+    );
+    assert_eq!(bytes, &big_bytes[60_000..140_000]);
+}
+
+#[tokio::test]
+async fn test_controller_failure_does_not_commit_sqlite() {
+    let h = TestHarness::new(true);
+    let token = h.login("admin", "12345", false).await;
+
+    // Seed a 2-channel active state + a preset while controller succeeds
+    let (status, _, bytes) = h
+        .request(
+            Method::POST,
+            "/api/radio/presets",
+            Some(&token),
+            Some(json!({
+                "name": "Ham Pair",
+                "category": "Ham",
+                "frequencies": [
+                    { "frequency_hz": 434_650_000, "modulation": "NFM", "squelch_threshold": -45.0 },
+                    { "frequency_hz": 434_850_000, "modulation": "NFM", "squelch_threshold": -45.0 }
+                ]
+            })),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let preset_id = serde_json::from_slice::<Value>(&bytes).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+
+    let (status, _, _) = h
+        .request(
+            Method::POST,
+            &format!("/api/radio/activate-channel/{preset_id}"),
+            Some(&token),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Snapshot DB before failing mutations
+    let (before_cfg, before_channels) = {
+        let conn = open_connection(&h.config.db_path).expect("open db");
+        (
+            sdr_core::db::get_radio_config(&conn).expect("radio_config"),
+            get_active_channels(&conn).expect("active_channels"),
+        )
+    };
+
+    // Simulate controller failure
+    h.mock.set_fail_mutations(true);
+
+    let (status, _, _) = h
+        .request(
+            Method::POST,
+            "/api/radio/tune",
+            Some(&token),
+            Some(json!({ "frequency_hz": 121_500_000, "modulation": "AM" })),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+
+    let (status, _, _) = h
+        .request(
+            Method::POST,
+            "/api/radio/focus",
+            Some(&token),
+            Some(json!({ "slot": 1 })),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+
+    let (status, _, _) = h
+        .request(
+            Method::POST,
+            "/api/radio/dongle-config",
+            Some(&token),
+            Some(json!({ "ppm_offset": 17 })),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+
+    let (status, _, _) = h
+        .request(
+            Method::PUT,
+            "/api/radio/channels",
+            Some(&token),
+            Some(json!({
+                "channels": [{ "frequency_hz": 118_200_000, "modulation": "AM" }]
+            })),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+
+    // Verify SQLite remained completely unchanged
+    let (after_cfg, after_channels) = {
+        let conn = open_connection(&h.config.db_path).expect("open db");
+        (
+            sdr_core::db::get_radio_config(&conn).expect("radio_config"),
+            get_active_channels(&conn).expect("active_channels"),
+        )
+    };
+    assert_eq!(before_cfg, after_cfg);
+    assert_eq!(before_channels, after_channels);
 }

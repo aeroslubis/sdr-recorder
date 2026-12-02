@@ -10,6 +10,7 @@ use jsonwebtoken::{
 };
 use rusqlite::{params, OptionalExtension};
 use sdr_core::config::AppConfig;
+use sdr_core::db::open_connection;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
@@ -110,6 +111,25 @@ pub fn revoke_token(token: &str, state: &AppState) {
         .write()
         .expect("revoked_tokens lock poisoned");
     revoked.insert(token.to_string());
+}
+
+/// Reset the configured admin user's password hash back to `config.default_admin_password`.
+///
+/// Returns an error if no user row matches `config.default_admin_username`.
+pub fn reset_admin_password(config: &AppConfig) -> anyhow::Result<()> {
+    let conn = open_connection(&config.db_path)?;
+    let hash = bcrypt::hash(&config.default_admin_password, bcrypt::DEFAULT_COST)?;
+    let updated = conn.execute(
+        "UPDATE users SET password_hash = ?1 WHERE username = ?2",
+        params![hash, &config.default_admin_username],
+    )?;
+    if updated == 0 {
+        anyhow::bail!(
+            "admin user '{}' not found in database",
+            config.default_admin_username
+        );
+    }
+    Ok(())
 }
 
 #[axum::async_trait]

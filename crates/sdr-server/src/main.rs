@@ -3,12 +3,12 @@
 use std::net::SocketAddr;
 
 use clap::Parser;
-use rusqlite::params;
 use sdr_core::config::AppConfig;
 use sdr_core::db::{
     get_active_channels, get_radio_config, get_system_settings, init_db, open_connection,
 };
 use sdr_server::app::build_router;
+use sdr_server::auth::reset_admin_password;
 use sdr_server::state::AppState;
 use tracing_subscriber::EnvFilter;
 
@@ -35,12 +35,7 @@ async fn main() -> anyhow::Result<()> {
     init_db(&config.db_path, &config)?;
 
     if cli.reset_password {
-        let conn = open_connection(&config.db_path)?;
-        let hash = bcrypt::hash(&config.default_admin_password, bcrypt::DEFAULT_COST)?;
-        conn.execute(
-            "UPDATE users SET password_hash = ?1 WHERE username = ?2",
-            params![hash, &config.default_admin_username],
-        )?;
+        reset_admin_password(&config)?;
         println!(
             "Successfully reset password for '{}' to default.",
             config.default_admin_username

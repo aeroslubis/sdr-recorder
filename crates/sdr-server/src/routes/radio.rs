@@ -298,42 +298,41 @@ async fn activate_channel(
     State(state): State<AppState>,
     Path(preset_id): Path<i64>,
 ) -> Result<Json<Value>, ApiError> {
-    let (preset_id, preset_name, tuner_center_hz, updated_cfg, active_channels) = {
-        let mut conn = state.open_db()?;
+    let (preset_id, preset_name, tuner_center_hz, target_cfg, target_slots) = {
+        let conn = state.open_db()?;
         let preset = load_preset_by_id(&conn, preset_id)?
             .ok_or_else(|| ApiError::not_found("Preset not found"))?;
         let radio_cfg = get_radio_config(&conn)?;
         validate_channel_group(&preset.frequencies, &preset.category, radio_cfg.sample_rate)?;
         let tuner_center_hz = compute_tuner_center(&preset.frequencies, radio_cfg.sample_rate)?;
-
-        let (updated_cfg, active_channels) = replace_active_channels_and_sync_radio(
-            &mut conn,
-            Some(preset.id),
-            &preset.frequencies,
-            0,
-            radio_cfg.squelch_threshold,
-        )?;
+        let (target_cfg, target_slots) =
+            build_target_slots_and_radio(&radio_cfg, Some(preset.id), &preset.frequencies, 0)?;
         (
             preset.id,
             preset.name,
             tuner_center_hz,
-            updated_cfg,
-            active_channels,
+            target_cfg,
+            target_slots,
         )
     };
 
     state
         .receiver
-        .apply_radio_config(updated_cfg.clone(), active_channels.clone())
+        .apply_radio_config(target_cfg.clone(), target_slots.clone())
         .await?;
+
+    let persisted_cfg = {
+        let mut conn = state.open_db()?;
+        persist_active_channels_and_radio(&mut conn, &target_cfg, &target_slots)?
+    };
 
     Ok(Json(build_activation_response(
         Some(preset_id),
         Some(preset_name),
         tuner_center_hz,
         0,
-        &updated_cfg,
-        &active_channels,
+        &persisted_cfg,
+        &target_slots,
     )))
 }
 
@@ -343,8 +342,8 @@ async fn update_channels(
     Json(payload): Json<UpdateChannelsRequest>,
 ) -> Result<Json<Value>, ApiError> {
     validate_subchannel_squelches(&payload.channels)?;
-    let (focused_slot, tuner_center_hz, updated_cfg, active_channels, preset_name) = {
-        let mut conn = state.open_db()?;
+    let (focused_slot, tuner_center_hz, target_cfg, target_slots, preset_name) = {
+        let conn = state.open_db()?;
         let radio_cfg = get_radio_config(&conn)?;
         validate_channel_group(&payload.channels, "General", radio_cfg.sample_rate)?;
         let tuner_center_hz = compute_tuner_center(&payload.channels, radio_cfg.sample_rate)?;
@@ -356,35 +355,39 @@ async fn update_channels(
             ));
         }
 
-        let (updated_cfg, active_channels) = replace_active_channels_and_sync_radio(
-            &mut conn,
+        let (target_cfg, target_slots) = build_target_slots_and_radio(
+            &radio_cfg,
             payload.preset_id,
             &payload.channels,
             focused_slot,
-            radio_cfg.squelch_threshold,
         )?;
         let preset_name = lookup_preset_name(&conn, payload.preset_id);
         (
             focused_slot,
             tuner_center_hz,
-            updated_cfg,
-            active_channels,
+            target_cfg,
+            target_slots,
             preset_name,
         )
     };
 
     state
         .receiver
-        .apply_radio_config(updated_cfg.clone(), active_channels.clone())
+        .apply_radio_config(target_cfg.clone(), target_slots.clone())
         .await?;
+
+    let persisted_cfg = {
+        let mut conn = state.open_db()?;
+        persist_active_channels_and_radio(&mut conn, &target_cfg, &target_slots)?
+    };
 
     Ok(Json(build_activation_response(
         payload.preset_id,
         preset_name,
         tuner_center_hz,
         focused_slot,
-        &updated_cfg,
-        &active_channels,
+        &persisted_cfg,
+        &target_slots,
     )))
 }
 
@@ -398,7 +401,7 @@ async fn focus_slot(
     }
 
     {
-        let mut conn = state.open_db()?;
+        let conn = state.open_db()?;
         let active_before = get_active_channels(&conn)?;
         if !active_before.iter().any(|c| c.slot == payload.slot) {
             return Err(ApiError::bad_request(format!(
@@ -406,19 +409,18 @@ async fn focus_slot(
                 payload.slot
             )));
         }
+    }
 
+    state.receiver.set_focus(payload.slot).await?;
+
+    let active_after = {
+        let mut conn = state.open_db()?;
         let tx = conn.transaction()?;
         tx.execute(
             "UPDATE active_channels SET is_focused = CASE WHEN slot = ?1 THEN 1 ELSE 0 END",
             params![payload.slot],
         )?;
         tx.commit()?;
-    }
-
-    state.receiver.set_focus(payload.slot).await?;
-
-    let active_after = {
-        let conn = state.open_db()?;
         get_active_channels(&conn)?
     };
 
@@ -511,96 +513,55 @@ async fn tune_radio(
 ) -> Result<Json<Value>, ApiError> {
     validate_tune_fields(&payload)?;
 
-    if let Some(preset_id) = payload.preset_id {
-        let (pid, pname, tuner_center_hz, updated_cfg, active_channels) = {
-            let mut conn = state.open_db()?;
-            let preset = load_preset_by_id(&conn, preset_id)?
-                .ok_or_else(|| ApiError::not_found("Preset not found"))?;
-            let mut radio_cfg = get_radio_config(&conn)?;
-            validate_channel_group(&preset.frequencies, &preset.category, radio_cfg.sample_rate)?;
-            apply_rf_tuning_fields(&conn, &payload, &mut radio_cfg)?;
-            let tuner_center_hz = compute_tuner_center(&preset.frequencies, radio_cfg.sample_rate)?;
-            let (updated_cfg, active_channels) = replace_active_channels_and_sync_radio(
-                &mut conn,
-                Some(preset.id),
-                &preset.frequencies,
-                0,
-                radio_cfg.squelch_threshold,
-            )?;
-            (
-                preset.id,
-                preset.name,
-                tuner_center_hz,
-                updated_cfg,
-                active_channels,
-            )
-        };
-        state
-            .receiver
-            .apply_radio_config(updated_cfg.clone(), active_channels.clone())
-            .await?;
-        return Ok(Json(build_activation_response(
-            Some(pid),
-            Some(pname),
-            tuner_center_hz,
-            0,
-            &updated_cfg,
-            &active_channels,
-        )));
-    }
-
-    if let Some(ref freqs) = payload.frequencies {
-        validate_subchannel_squelches(freqs)?;
-        let (tuner_center_hz, updated_cfg, active_channels) = {
-            let mut conn = state.open_db()?;
-            let mut radio_cfg = get_radio_config(&conn)?;
-            validate_channel_group(freqs, "General", radio_cfg.sample_rate)?;
-            apply_rf_tuning_fields(&conn, &payload, &mut radio_cfg)?;
-            let tuner_center_hz = compute_tuner_center(freqs, radio_cfg.sample_rate)?;
-            let (updated_cfg, active_channels) = replace_active_channels_and_sync_radio(
-                &mut conn,
-                None,
-                freqs,
-                0,
-                radio_cfg.squelch_threshold,
-            )?;
-            (tuner_center_hz, updated_cfg, active_channels)
-        };
-        state
-            .receiver
-            .apply_radio_config(updated_cfg.clone(), active_channels.clone())
-            .await?;
-        return Ok(Json(build_activation_response(
-            None,
-            None,
-            tuner_center_hz,
-            0,
-            &updated_cfg,
-            &active_channels,
-        )));
-    }
-
-    let solo_switch = payload.frequency_hz.is_some() || payload.modulation.is_some();
-
     enum TuneAction {
         ApplyConfig,
         UpdateSquelch(u8, f64),
     }
 
     let (
-        updated_cfg,
-        active_channels,
+        target_cfg,
+        target_slots,
         focused_slot,
         tuner_center_hz,
         active_channel_id,
         active_channel_name,
         action,
     ) = {
-        let mut conn = state.open_db()?;
+        let conn = state.open_db()?;
         let mut radio_cfg = get_radio_config(&conn)?;
-        apply_rf_tuning_fields(&conn, &payload, &mut radio_cfg)?;
+        apply_rf_tuning_fields_in_mem(&payload, &mut radio_cfg);
 
-        let (cfg, channels, focused, action) = if solo_switch {
+        if let Some(preset_id) = payload.preset_id {
+            let preset = load_preset_by_id(&conn, preset_id)?
+                .ok_or_else(|| ApiError::not_found("Preset not found"))?;
+            validate_channel_group(&preset.frequencies, &preset.category, radio_cfg.sample_rate)?;
+            let tuner_center_hz = compute_tuner_center(&preset.frequencies, radio_cfg.sample_rate)?;
+            let (cfg, slots) =
+                build_target_slots_and_radio(&radio_cfg, Some(preset.id), &preset.frequencies, 0)?;
+            (
+                cfg,
+                slots,
+                0u8,
+                tuner_center_hz,
+                Some(preset.id),
+                Some(preset.name),
+                TuneAction::ApplyConfig,
+            )
+        } else if let Some(ref freqs) = payload.frequencies {
+            validate_subchannel_squelches(freqs)?;
+            validate_channel_group(freqs, "General", radio_cfg.sample_rate)?;
+            let tuner_center_hz = compute_tuner_center(freqs, radio_cfg.sample_rate)?;
+            let (cfg, slots) = build_target_slots_and_radio(&radio_cfg, None, freqs, 0)?;
+            (
+                cfg,
+                slots,
+                0u8,
+                tuner_center_hz,
+                None,
+                None,
+                TuneAction::ApplyConfig,
+            )
+        } else if payload.frequency_hz.is_some() || payload.modulation.is_some() {
             let new_freq = payload.frequency_hz.unwrap_or(radio_cfg.frequency_hz);
             let new_mod = payload.modulation.unwrap_or(radio_cfg.modulation);
             let new_sq = payload
@@ -613,9 +574,18 @@ async fn tune_radio(
                 squelch_threshold: Some(new_sq),
             };
             validate_channel_group(std::slice::from_ref(&sub), "General", radio_cfg.sample_rate)?;
-            let (cfg, channels) =
-                replace_active_channels_and_sync_radio(&mut conn, None, &[sub], 0, new_sq)?;
-            (cfg, channels, 0u8, TuneAction::ApplyConfig)
+            let tuner_center_hz =
+                compute_tuner_center(std::slice::from_ref(&sub), radio_cfg.sample_rate)?;
+            let (cfg, slots) = build_target_slots_and_radio(&radio_cfg, None, &[sub], 0)?;
+            (
+                cfg,
+                slots,
+                0u8,
+                tuner_center_hz,
+                None,
+                None,
+                TuneAction::ApplyConfig,
+            )
         } else {
             let mut channels = get_active_channels(&conn)?;
             let target_slot = payload.slot.unwrap_or_else(|| {
@@ -640,54 +610,47 @@ async fn tune_radio(
                         "Slot {target_slot} is not currently active"
                     )));
                 }
-                conn.execute(
-                    "UPDATE active_channels SET squelch_threshold = ?1 WHERE slot = ?2",
-                    params![new_sq, target_slot],
-                )?;
-                if target_slot == 0 {
-                    conn.execute(
-                        "UPDATE radio_config SET squelch_threshold = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = 1",
-                        params![new_sq],
-                    )?;
+                if let Some(ch) = channels.iter_mut().find(|c| c.slot == target_slot) {
+                    ch.squelch_threshold = new_sq;
                 }
-                channels = get_active_channels(&conn)?;
+                if target_slot == 0 {
+                    radio_cfg.squelch_threshold = new_sq;
+                }
                 if squelch_only {
                     action = TuneAction::UpdateSquelch(target_slot, new_sq);
                 }
             }
 
-            let cfg = get_radio_config(&conn)?;
             let focused = channels
                 .iter()
                 .find(|c| c.is_focused)
                 .map(|c| c.slot)
                 .unwrap_or(0);
-            (cfg, channels, focused, action)
-        };
-
-        let tuner_center_hz = compute_active_center(&channels, &cfg).unwrap_or(cfg.frequency_hz);
-        let active_channel_id = channels
-            .iter()
-            .find(|c| c.is_focused)
-            .or_else(|| channels.first())
-            .and_then(|c| c.preset_id);
-        let active_channel_name = lookup_preset_name(&conn, active_channel_id);
-        (
-            cfg,
-            channels,
-            focused,
-            tuner_center_hz,
-            active_channel_id,
-            active_channel_name,
-            action,
-        )
+            let tuner_center_hz =
+                compute_active_center(&channels, &radio_cfg).unwrap_or(radio_cfg.frequency_hz);
+            let active_channel_id = channels
+                .iter()
+                .find(|c| c.is_focused)
+                .or_else(|| channels.first())
+                .and_then(|c| c.preset_id);
+            let active_channel_name = lookup_preset_name(&conn, active_channel_id);
+            (
+                radio_cfg,
+                channels,
+                focused,
+                tuner_center_hz,
+                active_channel_id,
+                active_channel_name,
+                action,
+            )
+        }
     };
 
     match action {
         TuneAction::ApplyConfig => {
             state
                 .receiver
-                .apply_radio_config(updated_cfg.clone(), active_channels.clone())
+                .apply_radio_config(target_cfg.clone(), target_slots.clone())
                 .await?;
         }
         TuneAction::UpdateSquelch(slot, sq) => {
@@ -695,13 +658,18 @@ async fn tune_radio(
         }
     }
 
+    let persisted_cfg = {
+        let mut conn = state.open_db()?;
+        persist_active_channels_and_radio(&mut conn, &target_cfg, &target_slots)?
+    };
+
     Ok(Json(build_activation_response(
         active_channel_id,
         active_channel_name,
         tuner_center_hz,
         focused_slot,
-        &updated_cfg,
-        &active_channels,
+        &persisted_cfg,
+        &target_slots,
     )))
 }
 
@@ -712,12 +680,12 @@ async fn configure_dongle(
 ) -> Result<Json<RadioConfig>, ApiError> {
     validate_dongle_fields(&payload)?;
 
-    let (updated, active_channels) = {
+    let (target_cfg, active_channels) = {
         let conn = state.open_db()?;
-        let current = get_radio_config(&conn)?;
+        let mut cfg = get_radio_config(&conn)?;
         let active_channels = get_active_channels(&conn)?;
 
-        let new_sample_rate = payload.sample_rate.unwrap_or(current.sample_rate);
+        let new_sample_rate = payload.sample_rate.unwrap_or(cfg.sample_rate);
         if !active_channels.is_empty() {
             let subs: Vec<SubChannelConfig> = active_channels
                 .iter()
@@ -731,17 +699,25 @@ async fn configure_dongle(
             validate_channel_group(&subs, "General", new_sample_rate)?;
         }
 
-        let updated_device = payload.device_index.unwrap_or(current.device_index);
-        let updated_ppm = payload.ppm_offset.unwrap_or(current.ppm_offset);
-        let updated_bias = payload.bias_tee.unwrap_or(current.bias_tee);
-        let updated_ds = payload.direct_sampling.unwrap_or(current.direct_sampling);
-        let updated_pre_roll = payload.pre_roll_ms.unwrap_or(current.pre_roll_ms);
-        let updated_hang = payload.hang_time_ms.unwrap_or(current.hang_time_ms);
-        let updated_gain = payload.rf_gain.unwrap_or(current.rf_gain);
-        let updated_gain_mode = payload
-            .gain_mode
-            .unwrap_or_else(|| current.gain_mode.clone());
+        cfg.device_index = payload.device_index.unwrap_or(cfg.device_index);
+        cfg.ppm_offset = payload.ppm_offset.unwrap_or(cfg.ppm_offset);
+        cfg.bias_tee = payload.bias_tee.unwrap_or(cfg.bias_tee);
+        cfg.direct_sampling = payload.direct_sampling.unwrap_or(cfg.direct_sampling);
+        cfg.sample_rate = new_sample_rate;
+        cfg.pre_roll_ms = payload.pre_roll_ms.unwrap_or(cfg.pre_roll_ms);
+        cfg.hang_time_ms = payload.hang_time_ms.unwrap_or(cfg.hang_time_ms);
+        cfg.rf_gain = payload.rf_gain.unwrap_or(cfg.rf_gain);
+        cfg.gain_mode = payload.gain_mode.unwrap_or(cfg.gain_mode);
+        (cfg, active_channels)
+    };
 
+    state
+        .receiver
+        .apply_radio_config(target_cfg.clone(), active_channels)
+        .await?;
+
+    let persisted = {
+        let conn = state.open_db()?;
         conn.execute(
             "UPDATE radio_config
              SET device_index = ?1, ppm_offset = ?2, bias_tee = ?3, direct_sampling = ?4,
@@ -749,26 +725,21 @@ async fn configure_dongle(
                  gain_mode = ?9, updated_at = CURRENT_TIMESTAMP
              WHERE id = 1",
             params![
-                updated_device,
-                updated_ppm,
-                updated_bias,
-                updated_ds,
-                new_sample_rate,
-                updated_pre_roll,
-                updated_hang,
-                updated_gain,
-                &updated_gain_mode,
+                target_cfg.device_index,
+                target_cfg.ppm_offset,
+                target_cfg.bias_tee,
+                target_cfg.direct_sampling,
+                target_cfg.sample_rate,
+                target_cfg.pre_roll_ms,
+                target_cfg.hang_time_ms,
+                target_cfg.rf_gain,
+                &target_cfg.gain_mode,
             ],
         )?;
-
-        (get_radio_config(&conn)?, active_channels)
+        get_radio_config(&conn)?
     };
 
-    state
-        .receiver
-        .apply_radio_config(updated.clone(), active_channels)
-        .await?;
-    Ok(Json(updated))
+    Ok(Json(persisted))
 }
 
 fn validate_subchannel_squelches(freqs: &[SubChannelConfig]) -> Result<(), ApiError> {
@@ -843,18 +814,17 @@ fn lookup_preset_name(conn: &Connection, preset_id: Option<i64>) -> Option<Strin
     .flatten()
 }
 
-fn replace_active_channels_and_sync_radio(
-    conn: &mut Connection,
+fn build_target_slots_and_radio(
+    base_cfg: &RadioConfig,
     preset_id: Option<i64>,
     channels: &[SubChannelConfig],
     focused_slot: u8,
-    default_squelch: f64,
 ) -> Result<(RadioConfig, Vec<ActiveChannelSlot>), ApiError> {
-    let tx = conn.transaction()?;
-    tx.execute("DELETE FROM active_channels", [])?;
-
+    let mut target_slots = Vec::with_capacity(channels.len());
     for (idx, sub) in channels.iter().enumerate() {
-        let slot = idx as u8;
+        let slot = u8::try_from(idx).map_err(|_| ApiError::bad_request("Too many channels"))?;
+        let _ = i64::try_from(sub.frequency_hz)
+            .map_err(|_| ApiError::bad_request("Frequency exceeds SQLite integer range"))?;
         let name = sub
             .name
             .as_deref()
@@ -868,43 +838,78 @@ fn replace_active_channels_and_sync_radio(
                     sub.modulation
                 )
             });
-        let sq = sub.squelch_threshold.unwrap_or(default_squelch);
-        let is_focused = if slot == focused_slot { 1 } else { 0 };
-        let freq_i64 = i64::try_from(sub.frequency_hz)
-            .map_err(|_| ApiError::bad_request("Frequency exceeds SQLite integer range"))?;
-
-        tx.execute(
-            "INSERT INTO active_channels (
-                slot, preset_id, name, frequency_hz, modulation, squelch_threshold, is_focused
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                slot,
-                preset_id,
-                name,
-                freq_i64,
-                sub.modulation,
-                sq,
-                is_focused
-            ],
-        )?;
+        let sq = sub.squelch_threshold.unwrap_or(base_cfg.squelch_threshold);
+        target_slots.push(ActiveChannelSlot {
+            slot,
+            preset_id,
+            name,
+            frequency_hz: sub.frequency_hz,
+            modulation: sub.modulation,
+            squelch_threshold: sq,
+            is_focused: slot == focused_slot,
+        });
     }
 
-    let primary = &channels[0];
-    let primary_freq = i64::try_from(primary.frequency_hz)
+    let mut target_cfg = base_cfg.clone();
+    if let Some(primary) = target_slots.first() {
+        target_cfg.frequency_hz = primary.frequency_hz;
+        target_cfg.modulation = primary.modulation;
+        target_cfg.squelch_threshold = primary.squelch_threshold;
+    }
+
+    Ok((target_cfg, target_slots))
+}
+
+fn persist_active_channels_and_radio(
+    conn: &mut Connection,
+    radio_cfg: &RadioConfig,
+    slots: &[ActiveChannelSlot],
+) -> Result<RadioConfig, ApiError> {
+    let tx = conn.transaction()?;
+
+    if !slots.is_empty() {
+        tx.execute("DELETE FROM active_channels", [])?;
+        for slot in slots {
+            let freq_i64 = i64::try_from(slot.frequency_hz)
+                .map_err(|_| ApiError::bad_request("Frequency exceeds SQLite integer range"))?;
+            let is_focused = if slot.is_focused { 1 } else { 0 };
+            tx.execute(
+                "INSERT INTO active_channels (
+                    slot, preset_id, name, frequency_hz, modulation, squelch_threshold, is_focused
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    slot.slot,
+                    slot.preset_id,
+                    &slot.name,
+                    freq_i64,
+                    slot.modulation,
+                    slot.squelch_threshold,
+                    is_focused
+                ],
+            )?;
+        }
+    }
+
+    let primary_freq = i64::try_from(radio_cfg.frequency_hz)
         .map_err(|_| ApiError::bad_request("Frequency exceeds SQLite integer range"))?;
-    let primary_sq = primary.squelch_threshold.unwrap_or(default_squelch);
     tx.execute(
         "UPDATE radio_config
-         SET frequency_hz = ?1, modulation = ?2, squelch_threshold = ?3, updated_at = CURRENT_TIMESTAMP
+         SET frequency_hz = ?1, modulation = ?2, squelch_threshold = ?3,
+             rf_gain = ?4, gain_mode = ?5, ppm_offset = ?6,
+             updated_at = CURRENT_TIMESTAMP
          WHERE id = 1",
-        params![primary_freq, primary.modulation, primary_sq],
+        params![
+            primary_freq,
+            radio_cfg.modulation,
+            radio_cfg.squelch_threshold,
+            radio_cfg.rf_gain,
+            &radio_cfg.gain_mode,
+            radio_cfg.ppm_offset,
+        ],
     )?;
 
     tx.commit()?;
-
-    let updated_cfg = get_radio_config(conn)?;
-    let active = get_active_channels(conn)?;
-    Ok((updated_cfg, active))
+    Ok(get_radio_config(conn)?)
 }
 
 fn validate_tune_fields(payload: &RadioTuneRequest) -> Result<(), ApiError> {
@@ -1007,11 +1012,7 @@ fn validate_dongle_fields(payload: &DongleConfigRequest) -> Result<(), ApiError>
     Ok(())
 }
 
-fn apply_rf_tuning_fields(
-    conn: &Connection,
-    payload: &RadioTuneRequest,
-    radio_cfg: &mut RadioConfig,
-) -> Result<(), ApiError> {
+fn apply_rf_tuning_fields_in_mem(payload: &RadioTuneRequest, radio_cfg: &mut RadioConfig) {
     if let Some(gain) = payload.rf_gain {
         radio_cfg.rf_gain = gain;
     }
@@ -1021,17 +1022,6 @@ fn apply_rf_tuning_fields(
     if let Some(ppm) = payload.ppm_offset {
         radio_cfg.ppm_offset = ppm;
     }
-    conn.execute(
-        "UPDATE radio_config
-         SET rf_gain = ?1, gain_mode = ?2, ppm_offset = ?3, updated_at = CURRENT_TIMESTAMP
-         WHERE id = 1",
-        params![
-            radio_cfg.rf_gain,
-            &radio_cfg.gain_mode,
-            radio_cfg.ppm_offset
-        ],
-    )?;
-    Ok(())
 }
 
 fn compute_active_center(

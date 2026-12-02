@@ -55,19 +55,20 @@ async fn login(
     State(state): State<AppState>,
     Json(payload): Json<LoginRequest>,
 ) -> Result<Json<LoginResponse>, ApiError> {
-    let conn = state.open_db()?;
-    let user: Option<(i64, String, String)> = conn
-        .query_row(
+    let user: Option<(i64, String, String)> = {
+        let conn = state.open_db()?;
+        conn.query_row(
             "SELECT id, username, password_hash FROM users WHERE username = ?1",
             params![&payload.username],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
-        .optional()?;
+        .optional()?
+    };
 
     let (id, username, password_hash) =
         user.ok_or_else(|| ApiError::unauthorized("Invalid username or password"))?;
 
-    let valid = bcrypt::verify(&payload.password, &password_hash).unwrap_or(false);
+    let valid = verify_password_async(payload.password, password_hash).await?;
     if !valid {
         return Err(ApiError::unauthorized("Invalid username or password"));
     }
@@ -100,29 +101,45 @@ async fn change_password(
         return Err(ApiError::bad_request("New password cannot be empty"));
     }
 
-    let conn = state.open_db()?;
-    let current_hash: Option<String> = conn
-        .query_row(
+    let current_hash: Option<String> = {
+        let conn = state.open_db()?;
+        conn.query_row(
             "SELECT password_hash FROM users WHERE id = ?1",
             params![user.id],
             |row| row.get(0),
         )
-        .optional()?;
+        .optional()?
+    };
 
     let hash = current_hash.ok_or_else(|| ApiError::bad_request("Incorrect current password"))?;
-    let verified = bcrypt::verify(&payload.old_password, &hash).unwrap_or(false);
+    let verified = verify_password_async(payload.old_password, hash).await?;
     if !verified {
         return Err(ApiError::bad_request("Incorrect current password"));
     }
 
-    let new_hash = bcrypt::hash(&payload.new_password, bcrypt::DEFAULT_COST)
-        .map_err(|err| ApiError::Internal(anyhow::Error::new(err)))?;
-    conn.execute(
-        "UPDATE users SET password_hash = ?1 WHERE id = ?2",
-        params![new_hash, user.id],
-    )?;
+    let new_hash = hash_password_async(payload.new_password).await?;
+    {
+        let conn = state.open_db()?;
+        conn.execute(
+            "UPDATE users SET password_hash = ?1 WHERE id = ?2",
+            params![new_hash, user.id],
+        )?;
+    }
 
     Ok(Json(MessageResponse {
         message: "Password changed successfully",
     }))
+}
+
+async fn verify_password_async(raw: String, hash: String) -> Result<bool, ApiError> {
+    tokio::task::spawn_blocking(move || bcrypt::verify(&raw, &hash).unwrap_or(false))
+        .await
+        .map_err(|err| ApiError::Internal(anyhow::Error::new(err)))
+}
+
+async fn hash_password_async(raw: String) -> Result<String, ApiError> {
+    tokio::task::spawn_blocking(move || bcrypt::hash(&raw, bcrypt::DEFAULT_COST))
+        .await
+        .map_err(|err| ApiError::Internal(anyhow::Error::new(err)))?
+        .map_err(|err| ApiError::Internal(anyhow::Error::new(err)))
 }

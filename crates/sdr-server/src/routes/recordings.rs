@@ -1,11 +1,11 @@
 //! NVR recordings archive, 24h timeline, audio Range streaming, star & notes endpoints.
 
 use std::collections::BTreeSet;
-use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::fs;
+use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
@@ -17,6 +17,7 @@ use sdr_core::models::{Modulation, TransmissionRecord};
 use sdr_core::utils::timezone::get_server_timezone_from_db;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use crate::auth::AuthenticatedUser;
 use crate::error::ApiError;
@@ -358,22 +359,24 @@ async fn get_recording_audio(
     Query(query): Query<AudioQuery>,
     req_headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let conn = state.open_db()?;
-    let raw_path: Option<String> = conn
-        .query_row(
+    let raw_path: Option<String> = {
+        let conn = state.open_db()?;
+        conn.query_row(
             "SELECT file_path FROM transmissions WHERE id = ?1",
             params![id],
             |row| row.get(0),
         )
-        .optional()?;
+        .optional()?
+    };
 
     let raw_path = raw_path.ok_or_else(|| ApiError::not_found("Recording not found"))?;
     let file_path = resolve_audio_path(&state.config.storage_dir, &raw_path);
-    if !file_path.exists() {
-        return Err(ApiError::not_found("Audio file not found on disk"));
-    }
+    let metadata = match tokio::fs::metadata(&file_path).await {
+        Ok(m) if m.is_file() => m,
+        _ => return Err(ApiError::not_found("Audio file not found on disk")),
+    };
 
-    let file_size = fs::metadata(&file_path).map_err(anyhow::Error::new)?.len();
+    let file_size = metadata.len();
     let content_type = detect_audio_content_type(&file_path);
     let file_name = file_path
         .file_name()
@@ -387,7 +390,7 @@ async fn get_recording_audio(
         if let Some(spec) = trimmed.strip_prefix("bytes=") {
             let (start, end) = parse_byte_range(spec, file_size)?;
             let chunk_len = end - start + 1;
-            let data = read_file_slice(&file_path, start, chunk_len)?;
+            let body = stream_file_range(&file_path, start, chunk_len).await?;
 
             let mut builder = Response::builder()
                 .status(StatusCode::PARTIAL_CONTENT)
@@ -409,12 +412,12 @@ async fn get_recording_audio(
                 );
             }
             return builder
-                .body(Body::from(data))
+                .body(body)
                 .map_err(|e| ApiError::Internal(anyhow::Error::new(e)));
         }
     }
 
-    let full_bytes = fs::read(&file_path).map_err(anyhow::Error::new)?;
+    let body = stream_file_range(&file_path, 0, file_size).await?;
     let mut builder = Response::builder()
         .status(StatusCode::OK)
         .header(header::ACCEPT_RANGES, "bytes")
@@ -431,7 +434,7 @@ async fn get_recording_audio(
         );
     }
     let mut resp = builder
-        .body(Body::from(full_bytes))
+        .body(body)
         .map_err(|e| ApiError::Internal(anyhow::Error::new(e)))?;
     resp.headers_mut().insert(
         header::ACCESS_CONTROL_ALLOW_ORIGIN,
@@ -592,15 +595,32 @@ fn parse_byte_range(spec: &str, file_size: u64) -> Result<(u64, u64), ApiError> 
     Ok((start, end.min(file_size - 1)))
 }
 
-fn read_file_slice(path: &Path, start: u64, len: u64) -> Result<Vec<u8>, ApiError> {
-    let mut file = File::open(path).map_err(anyhow::Error::new)?;
-    file.seek(SeekFrom::Start(start))
+async fn stream_file_range(path: &Path, start: u64, len: u64) -> Result<Body, ApiError> {
+    const CHUNK_SIZE: usize = 64 * 1024;
+    let mut file = tokio::fs::File::open(path)
+        .await
         .map_err(anyhow::Error::new)?;
-    let mut buf = Vec::with_capacity(len as usize);
-    file.take(len)
-        .read_to_end(&mut buf)
-        .map_err(anyhow::Error::new)?;
-    Ok(buf)
+    if start > 0 {
+        file.seek(SeekFrom::Start(start))
+            .await
+            .map_err(anyhow::Error::new)?;
+    }
+
+    let reader = file.take(len);
+    let stream = futures_util::stream::unfold(
+        (reader, vec![0u8; CHUNK_SIZE]),
+        |(mut reader, mut buf)| async move {
+            match reader.read(&mut buf).await {
+                Ok(0) => None,
+                Ok(n) => {
+                    let chunk = Bytes::copy_from_slice(&buf[..n]);
+                    Some((Ok::<Bytes, std::io::Error>(chunk), (reader, buf)))
+                }
+                Err(err) => Some((Err(err), (reader, buf))),
+            }
+        },
+    );
+    Ok(Body::from_stream(stream))
 }
 
 fn parse_db_datetime_utc(raw: &str) -> Option<DateTime<Utc>> {
