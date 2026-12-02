@@ -295,7 +295,7 @@ The hourly `retention_worker` task enforces:
 - `POST /api/radio/tune` — Tune single frequency or 1–3 sub-channel group
 - `POST /api/radio/activate-channel/{id}` — Activate a saved preset channel group
 - `PUT /api/radio/channels` — Update active sub-channels (`1–3` slots)
-- `POST /api/radio/focus` — Switch live audio monitor focus slot (`1–3`)
+- `POST /api/radio/focus` — Switch live audio monitor focus slot (`0–2`, corresponding to `CH 1–3`)
 - `POST /api/radio/auto-squelch` — Auto-calibrate squelch threshold(s)
 - `POST /api/radio/restart` — Restart `rtl_sdr` ingest (`USBDEVFS_RESET` when applicable)
 - `POST /api/radio/dongle-config` — Update dongle parameters (gain, PPM, bias-tee, direct sampling, sample rate)
