@@ -524,23 +524,20 @@ git commit -m "feat(ui): complete Dahua/Hikvision single-screen dashboard, 7-tab
 
 ---
 
-### Task 11: Multi-Stage `Dockerfile`, Release Scripts, CI Workflows & End-to-End Verification
+### Task 11: Legacy Cleanup, Multi-Stage `Dockerfile`, Release Scripts, CI Workflows & End-to-End Verification
 
 **Files:**
-- Modify: `Dockerfile`
-- Modify: `docker-compose.yml`
-- Modify: `scripts/start.sh`
-- Modify: `scripts/build-release.sh`
-- Modify: `.github/workflows/docker-publish.yml`
-- Modify: `.github/workflows/release.yml`
-- Modify: `AGENTS.md`
+- Delete: `backend/`, `tests/`, `pytest.ini`, `requirements.txt`, `supabase.md`
+- Modify: `.gitignore`, `.dockerignore`, `Dockerfile`, `docker-compose.yml`, `scripts/start.sh`, `scripts/build-release.sh`, `.github/workflows/docker-publish.yml`, `.github/workflows/release.yml`, `README.md`, `AGENTS.md`
 
-- [ ] **Step 1: Update `Dockerfile`, `scripts/start.sh`, `scripts/build-release.sh`, and CI workflows**
+- [ ] **Step 1: Remove obsolete v1 files & update build/CI/docs**
 
+- Delete legacy Python & v1-design files: `backend/`, `tests/`, `pytest.ini`, `requirements.txt`, `supabase.md`.
+- Update `.gitignore` (add `/target/`, remove `__pycache__/`, `*.pyc`, `.venv`, `venv/`, `.pytest_cache/`) and `.dockerignore` (exclude `target/`, `.worktrees/`, `.superpowers/`).
 - `Dockerfile`: Stage 1 (`node:20-slim`) builds `frontend/dist`; Stage 2 (`rust:1-bookworm`) runs `cargo build --release` (embedding `frontend/dist`); Stage 3 (`debian:bookworm-slim`) installs `rtl-sdr`, `ffmpeg`, `tzdata`, `ca-certificates`, `usbutils`, copies single binary `sdr-recorder`, exposes `8000`, healthchecks `/api/health`.
 - `scripts/start.sh`: builds frontend if missing, runs `cargo run --release` or `./target/release/sdr-recorder` (zero Python/venv checks).
 - `.github/workflows/release.yml` & `docker-publish.yml`: run frontend tests + `cargo test --workspace` + build standalone Linux release binary archives.
-- Update `AGENTS.md` to reflect the Rust workspace, multi-freq channels, waterfall settings, and Dahua/Hikvision WebUI conventions.
+- Update `README.md` and `AGENTS.md` to reflect the Rust workspace, multi-freq channels, waterfall settings, single-binary installation, and Dahua/Hikvision WebUI conventions.
 
 - [ ] **Step 2: Run full end-to-end verification (Rust + Frontend + Binary smoke test)**
 
@@ -555,6 +552,6 @@ Expected: All unit/integration tests pass, release binary compiles cleanly, and 
 - [ ] **Step 3: Commit**
 
 ```bash
-git add Dockerfile docker-compose.yml scripts/ .github/workflows/ AGENTS.md
-git commit -m "chore(build): update Dockerfile, release scripts, CI workflows, and AGENTS.md for Rust NVR v2"
+git add -A
+git commit -m "chore(build): remove legacy v1 files and finalize Rust NVR v2 build, CI, and docs"
 ```

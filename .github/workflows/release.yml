@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag name (e.g. v1.0.0)"
+        description: "Release tag name (e.g. v2.0.0)"
         required: true
-        default: "v1.0.0"
+        default: "v2.0.0"
 
 permissions:
   contents: write
@@ -29,28 +29,32 @@ jobs:
           cache: "npm"
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: "pip"
-
-      - name: Install Python dependencies and run backend tests
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest pytest-asyncio
-          pytest tests/ backend/tests/ -v
-
       - name: Install frontend dependencies, test, and build
         working-directory: frontend
         run: |
           npm ci
           npm test -- --run
+          npx tsc --noEmit
           npm run build
 
-      - name: Build release archives
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run Rust workspace tests, clippy, and release build
+        run: |
+          cargo test --workspace --locked
+          cargo clippy --workspace --locked --all-targets -- -D warnings
+          cargo build --release --locked --bin sdr-recorder
+
+      - name: Package Linux release tarball
         env:
           SKIP_FRONTEND_BUILD: "1"
+          SKIP_RUST_BUILD: "1"
         run: |
           TAG_NAME="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
           chmod +x scripts/build-release.sh
@@ -64,5 +68,4 @@ jobs:
           generate_release_notes: true
           files: |
             dist/sdr-recorder-*.tar.gz
-            dist/sdr-recorder-*.zip
             dist/SHA256SUMS.txt

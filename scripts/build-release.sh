@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build downloadable release archives (.tar.gz, .zip, and SHA256SUMS.txt)
-# containing the backend runtime and pre-built frontend/dist SPA bundle.
+# Build a standalone Linux release tarball (.tar.gz + SHA256SUMS.txt)
+# containing the single statically-embedded `sdr-recorder` Rust binary, `.env.example`, and `README.md`.
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_ROOT"
 
-VERSION="${1:-${GITHUB_REF_NAME:-v1.0.0}}"
-# Sanitize version string for safe filenames
+if ! command -v cargo >/dev/null 2>&1 && [ -d "$HOME/.cargo/bin" ]; then
+    export PATH="$HOME/.cargo/bin:$PATH"
+fi
+
+VERSION="${1:-${GITHUB_REF_NAME:-v2.0.0}}"
 SAFE_VERSION="${VERSION//\//-}"
 PACKAGE_NAME="sdr-recorder-${SAFE_VERSION}"
 OUT_DIR="${PROJECT_ROOT}/dist"
@@ -22,7 +25,7 @@ trap cleanup EXIT
 if [ "${SKIP_FRONTEND_BUILD:-0}" != "1" ]; then
     if command -v npm >/dev/null 2>&1; then
         echo "[*] Building frontend production bundle..."
-        (cd "${PROJECT_ROOT}/frontend" && npm run build)
+        (cd "${PROJECT_ROOT}/frontend" && npm ci && npm run build)
     elif [ ! -f "${PROJECT_ROOT}/frontend/dist/index.html" ]; then
         echo "[ERROR] npm not found and frontend/dist/index.html is missing." >&2
         exit 1
@@ -36,66 +39,42 @@ if [ ! -f "${PROJECT_ROOT}/frontend/dist/index.html" ]; then
     exit 1
 fi
 
+if [ "${SKIP_RUST_BUILD:-0}" != "1" ]; then
+    echo "[*] Building Rust release binary (sdr-recorder)..."
+    cargo build --release --locked --bin sdr-recorder
+fi
+
+BIN_PATH="${PROJECT_ROOT}/target/release/sdr-recorder"
+if [ ! -x "$BIN_PATH" ]; then
+    echo "[ERROR] Release binary not found at ${BIN_PATH}." >&2
+    exit 1
+fi
+
 echo "[*] Staging release package ${PACKAGE_NAME}..."
 mkdir -p "$STAGE_DIR" "$OUT_DIR"
 
-# Copy backend runtime code (exclude tests and bytecode caches)
-mkdir -p "${STAGE_DIR}/backend"
-tar -C "${PROJECT_ROOT}/backend" \
-    --exclude='__pycache__' \
-    --exclude='*.pyc' \
-    --exclude='tests' \
-    -cf - . | tar -C "${STAGE_DIR}/backend" -xf -
+cp "$BIN_PATH" "${STAGE_DIR}/sdr-recorder"
+chmod +x "${STAGE_DIR}/sdr-recorder"
 
-# Copy pre-built frontend SPA assets
-mkdir -p "${STAGE_DIR}/frontend/dist"
-cp -R "${PROJECT_ROOT}/frontend/dist/." "${STAGE_DIR}/frontend/dist/"
-
-# Copy launcher scripts and deployment/config docs
-mkdir -p "${STAGE_DIR}/scripts"
-cp "${PROJECT_ROOT}/scripts/start.sh" "${STAGE_DIR}/scripts/start.sh"
-chmod +x "${STAGE_DIR}/scripts/start.sh"
-
-for file in requirements.txt .env.example Dockerfile docker-compose.yml README.md; do
+for file in .env.example README.md; do
     if [ -f "${PROJECT_ROOT}/${file}" ]; then
         cp "${PROJECT_ROOT}/${file}" "${STAGE_DIR}/${file}"
     fi
 done
 
 TAR_PATH="${OUT_DIR}/${PACKAGE_NAME}.tar.gz"
-ZIP_PATH="${OUT_DIR}/${PACKAGE_NAME}.zip"
 SUMS_PATH="${OUT_DIR}/SHA256SUMS.txt"
 
-rm -f "$TAR_PATH" "$ZIP_PATH" "$SUMS_PATH"
+rm -f "$TAR_PATH" "$SUMS_PATH"
 
 echo "[*] Creating ${TAR_PATH}..."
 tar -C "$STAGE_PARENT" -czf "$TAR_PATH" "$PACKAGE_NAME"
 
-echo "[*] Creating ${ZIP_PATH}..."
-python3 - "$STAGE_PARENT" "$PACKAGE_NAME" "$ZIP_PATH" << 'PYEOF'
-import os
-import sys
-import zipfile
-from pathlib import Path
-
-stage_parent = Path(sys.argv[1])
-package_name = sys.argv[2]
-zip_path = Path(sys.argv[3])
-root = stage_parent / package_name
-
-with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-    for path in sorted(root.rglob("*")):
-        rel = path.relative_to(stage_parent)
-        if path.is_dir():
-            continue
-        zf.write(path, arcname=str(rel))
-PYEOF
-
 echo "[*] Generating ${SUMS_PATH}..."
 (
     cd "$OUT_DIR"
-    sha256sum "${PACKAGE_NAME}.tar.gz" "${PACKAGE_NAME}.zip" > "$(basename "$SUMS_PATH")"
+    sha256sum "${PACKAGE_NAME}.tar.gz" > "$(basename "$SUMS_PATH")"
 )
 
 echo "[✓] Release artifacts created in ${OUT_DIR}:"
-ls -lh "$TAR_PATH" "$ZIP_PATH" "$SUMS_PATH"
+ls -lh "$TAR_PATH" "$SUMS_PATH"
