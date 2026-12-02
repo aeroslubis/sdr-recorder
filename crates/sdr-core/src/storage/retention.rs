@@ -128,7 +128,14 @@ pub fn run_retention_purge_with_usage(
         }
     }
 
-    cleanup_empty_dirs(storage_dir, storage_dir);
+    let recordings_dir = if storage_dir.file_name().and_then(|n| n.to_str()) == Some("recordings") {
+        storage_dir.to_path_buf()
+    } else {
+        storage_dir.join("recordings")
+    };
+    if recordings_dir.is_dir() {
+        cleanup_empty_dirs(&recordings_dir, &recordings_dir);
+    }
     Ok(summary)
 }
 

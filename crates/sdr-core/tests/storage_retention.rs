@@ -376,29 +376,117 @@ fn test_quiet_noise_not_amplified_and_same_second_collision_suffix() {
 
 #[cfg(unix)]
 #[test]
-fn test_ffmpeg_success_converts_to_opus_and_removes_temp_wav() {
+fn test_ffmpeg_success_converts_opus_and_mp3_with_codec_specific_flags() {
     use std::os::unix::fs::PermissionsExt;
 
     let tmp = TempDir::new().expect("temp dir");
     let conn = setup_test_db(&tmp, "UTC");
 
+    let args_log = tmp.path().join("ffmpeg_args.log");
     let fake_ffmpeg = tmp.path().join("fake-ffmpeg.sh");
     fs::write(
         &fake_ffmpeg,
-        "#!/bin/sh\nfor last; do :; done\nprintf 'OggS-mock-opus' > \"$last\"\n",
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nfor last; do :; done\nprintf 'encoded-audio' > \"$last\"\n",
+            args_log.display()
+        ),
     )
     .expect("write fake ffmpeg");
     let mut perms = fs::metadata(&fake_ffmpeg).expect("stat").permissions();
     perms.set_mode(0o755);
     fs::set_permissions(&fake_ffmpeg, perms).expect("chmod");
 
-    let start = Utc.with_ymd_and_hms(2026, 12, 2, 17, 30, 0).unwrap();
-    let tx = make_transmission(121_500_000, start, make_sine_samples(24_000, 100, 4_000));
-    let rec = save_transmission(&conn, tmp.path(), &tx, "opus", Some(&fake_ffmpeg))
+    let start_opus = Utc.with_ymd_and_hms(2026, 12, 2, 17, 30, 0).unwrap();
+    let tx_opus = make_transmission(
+        121_500_000,
+        start_opus,
+        make_sine_samples(24_000, 100, 4_000),
+    );
+    let rec_opus = save_transmission(&conn, tmp.path(), &tx_opus, "opus", Some(&fake_ffmpeg))
         .expect("save opus via ffmpeg");
 
-    assert!(rec.file_path.ends_with("ch_121500000_20261202_173000.opus"));
-    assert!(Path::new(&rec.file_path).exists());
-    let temp_wav = Path::new(&rec.file_path).with_extension("wav");
-    assert!(!temp_wav.exists(), "intermediate wav must be deleted");
+    assert!(rec_opus
+        .file_path
+        .ends_with("ch_121500000_20261202_173000.opus"));
+    assert!(Path::new(&rec_opus.file_path).exists());
+    let temp_opus_wav = Path::new(&rec_opus.file_path).with_extension("wav");
+    assert!(
+        !temp_opus_wav.exists(),
+        "intermediate wav must be deleted after opus conversion"
+    );
+
+    let start_mp3 = Utc.with_ymd_and_hms(2026, 12, 2, 17, 31, 0).unwrap();
+    let tx_mp3 = make_transmission(
+        121_500_000,
+        start_mp3,
+        make_sine_samples(24_000, 100, 4_000),
+    );
+    let rec_mp3 = save_transmission(&conn, tmp.path(), &tx_mp3, "mp3", Some(&fake_ffmpeg))
+        .expect("save mp3 via ffmpeg");
+
+    assert!(rec_mp3
+        .file_path
+        .ends_with("ch_121500000_20261202_173100.mp3"));
+    assert!(Path::new(&rec_mp3.file_path).exists());
+    let temp_mp3_wav = Path::new(&rec_mp3.file_path).with_extension("wav");
+    assert!(
+        !temp_mp3_wav.exists(),
+        "intermediate wav must be deleted after mp3 conversion"
+    );
+
+    let logged = fs::read_to_string(&args_log).expect("read ffmpeg args log");
+    let lines: Vec<&str> = logged.lines().collect();
+    assert_eq!(lines.len(), 2, "expected 2 ffmpeg invocations");
+    assert!(
+        lines[0].contains("-c:a libopus -b:a 32k -vbr on"),
+        "opus invocation must include -vbr on, got: {}",
+        lines[0]
+    );
+    assert!(
+        lines[1].contains("-c:a libmp3lame -b:a 64k") && !lines[1].contains("-vbr"),
+        "mp3 invocation must use libmp3lame without -vbr, got: {}",
+        lines[1]
+    );
+}
+
+#[test]
+fn test_retention_prunes_empty_date_dirs_only_and_preserves_logs_and_recordings_root() {
+    let tmp = TempDir::new().expect("temp dir");
+    let conn = setup_test_db(&tmp, "UTC");
+
+    let logs_dir = tmp.path().join("logs");
+    let recordings_root = tmp.path().join("recordings");
+    let expired_day_dir = recordings_root.join("2026-10-01");
+    fs::create_dir_all(&logs_dir).expect("create empty logs dir");
+    fs::create_dir_all(&expired_day_dir).expect("create expired day dir");
+
+    let expired_file = expired_day_dir.join("ch_118200000_expired.wav");
+    fs::write(&expired_file, vec![1u8; 256]).expect("write expired wav");
+
+    let old_start = (Utc::now() - Duration::days(30)).to_rfc3339();
+    let old_end = (Utc::now() - Duration::days(30) + Duration::seconds(1)).to_rfc3339();
+    conn.execute(
+        "INSERT INTO transmissions (
+            start_time, end_time, duration_sec, frequency_hz, modulation,
+            peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
+         ) VALUES (?1, ?2, 1.0, 118200000, 'AM', -30.0, ?3, 256, 0, NULL)",
+        params![old_start, old_end, expired_file.to_string_lossy()],
+    )
+    .expect("insert expired row");
+
+    let summary = run_retention_purge(&conn, tmp.path(), 14, 90).expect("run retention purge");
+    assert_eq!(summary.deleted_by_age, 1);
+
+    assert!(
+        !expired_day_dir.exists(),
+        "empty YYYY-MM-DD directory inside recordings/ must be pruned"
+    );
+    assert!(
+        recordings_root.exists(),
+        "recordings/ root directory must be preserved even when empty"
+    );
+    assert!(
+        logs_dir.exists(),
+        "empty sibling storage_dir/logs directory must be preserved"
+    );
 }

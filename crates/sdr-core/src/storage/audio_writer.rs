@@ -261,11 +261,15 @@ fn try_ffmpeg_convert(
         _ => ("libopus", "32k"),
     };
 
-    let output = Command::new(ffmpeg_bin)
-        .arg("-y")
+    let mut cmd = Command::new(ffmpeg_bin);
+    cmd.arg("-y")
         .arg("-i")
         .arg(wav_path)
-        .args(["-c:a", codec, "-b:a", bitrate, "-vbr", "on"])
+        .args(["-c:a", codec, "-b:a", bitrate]);
+    if codec == "libopus" {
+        cmd.args(["-vbr", "on"]);
+    }
+    let output = cmd
         .arg(out_path)
         .output()
         .with_context(|| format!("failed to spawn ffmpeg at {}", ffmpeg_bin.display()))?;
