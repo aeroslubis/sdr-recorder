@@ -111,6 +111,9 @@ export function validateChannelGroupDraft(
     if (freqMHz > 450.0) {
       return 'Frequency exceeds allowed Ham/Airband range (Max 450.000 MHz).';
     }
+    if (!Number.isFinite(item.squelch_threshold)) {
+      return 'Please enter a valid squelch threshold (dBFS) for all sub-channels.';
+    }
     hzList.push(Math.round(freqMHz * 1_000_000));
   }
 
@@ -160,7 +163,7 @@ interface ChannelEditorFormProps {
     name: string;
     category: string;
     frequencies: PresetChannel[];
-  }) => void;
+  }) => Promise<void> | void;
 }
 
 const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
@@ -176,6 +179,8 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
   const [name, setName] = useState(initialName);
   const [category, setCategory] = useState(initialCategory);
   const [subFreqs, setSubFreqs] = useState<SubFreqDraft[]>(initialFreqs);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const validationError = useMemo(
     () => validateChannelGroupDraft(subFreqs, category, sampleRate),
@@ -191,7 +196,7 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
         name: '',
         frequencyMHz: last ? last.frequencyMHz : '118.200',
         modulation: last ? last.modulation : 'AM',
-        squelch_threshold: last ? last.squelch_threshold : -42.0,
+        squelch_threshold: last && Number.isFinite(last.squelch_threshold) ? last.squelch_threshold : -42.0,
       },
     ]);
   };
@@ -202,12 +207,13 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
   };
 
   const updateSubFreq = (idx: number, patch: Partial<SubFreqDraft>) => {
+    setSubmitError(null);
     setSubFreqs(subFreqs.map((item, i) => (i === idx ? { ...item, ...patch } : item)));
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || validationError) return;
+    if (!name.trim() || validationError || isSubmitting) return;
 
     const frequencies: PresetChannel[] = subFreqs.map((item, idx) => ({
       slot: idx,
@@ -217,12 +223,22 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
       squelch_threshold: item.squelch_threshold,
     }));
 
-    onSubmit({
-      name: name.trim(),
-      category,
-      frequencies,
-    });
+    setSubmitError(null);
+    setIsSubmitting(true);
+    try {
+      await onSubmit({
+        name: name.trim(),
+        category,
+        frequencies,
+      });
+    } catch (err: any) {
+      setSubmitError(err?.message || 'Failed to save channel preset.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
+
+  const displayedError = validationError || submitError;
 
   return (
     <form
@@ -236,13 +252,13 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
         </span>
       </div>
 
-      {validationError && (
+      {displayedError && (
         <div
           className="flex items-center gap-2 p-2.5 rounded-inputs bg-nvr-rec/10 border border-nvr-rec/40 text-nvr-rec text-xs font-mono"
           role="alert"
         >
           <AlertCircle className="w-4 h-4 flex-shrink-0 text-nvr-rec" />
-          <span>{validationError}</span>
+          <span>{displayedError}</span>
         </div>
       )}
 
@@ -354,12 +370,18 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
                 type="number"
                 step="1"
                 aria-label={`Sub-channel squelch ${idx + 1}`}
-                value={item.squelch_threshold}
-                onChange={(e) =>
-                  updateSubFreq(idx, {
-                    squelch_threshold: parseFloat(e.target.value) || -42,
-                  })
-                }
+                value={Number.isFinite(item.squelch_threshold) ? item.squelch_threshold : ''}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  if (raw === '') {
+                    updateSubFreq(idx, { squelch_threshold: Number.NaN });
+                  } else {
+                    const parsed = parseFloat(raw);
+                    updateSubFreq(idx, {
+                      squelch_threshold: Number.isFinite(parsed) ? parsed : Number.NaN,
+                    });
+                  }
+                }}
                 className="w-full bg-nvr-surface border border-nvr-border rounded-inputs px-1.5 py-1 text-xs text-nvr-text font-mono outline-none"
               />
             </div>
@@ -389,10 +411,10 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
         </button>
         <button
           type="submit"
-          disabled={Boolean(validationError)}
+          disabled={Boolean(validationError) || isSubmitting}
           className="px-3.5 py-1.5 text-xs bg-nvr-accent text-white font-medium rounded-buttons hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity cursor-pointer"
         >
-          {submitLabel}
+          {isSubmitting ? 'Saving...' : submitLabel}
         </button>
       </div>
     </form>
@@ -413,8 +435,8 @@ export interface SettingsModalProps {
     new_password: string;
   }) => Promise<{ success: boolean; error?: string } | void> | void;
   presets?: RadioPreset[];
-  onSavePreset?: (preset: Omit<RadioPreset, 'id'> | RadioPreset) => void;
-  onDeletePreset?: (presetId: string | number) => void;
+  onSavePreset?: (preset: Omit<RadioPreset, 'id'> | RadioPreset) => Promise<void> | void;
+  onDeletePreset?: (presetId: string | number) => Promise<void> | void;
   initialDongleConfig?: DongleHardwareConfig;
   initialStorageSettings?: StorageSettings;
   initialRecordingSettings?: Partial<RecordingSettings>;
@@ -505,6 +527,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const [dongleSaving, setDongleSaving] = useState(false);
   const [dongleSaved, setDongleSaved] = useState(false);
+  const [dongleError, setDongleError] = useState<string | null>(null);
   const [dongleRestarting, setDongleRestarting] = useState(false);
   const [dongleRestartFeedback, setDongleRestartFeedback] = useState<string | null>(null);
 
@@ -564,6 +587,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   });
   const [recordingSaving, setRecordingSaving] = useState(false);
   const [recordingSaved, setRecordingSaved] = useState(false);
+  const [recordingError, setRecordingError] = useState<string | null>(null);
   const [serverTimeData, setServerTimeData] = useState<{
     timezone: string;
     configured_timezone: string;
@@ -605,7 +629,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           waterfall_fft_size: data.waterfall_fft_size ?? prev.waterfall_fft_size,
           waterfall_size: data.waterfall_size ?? prev.waterfall_size,
           waterfall_compression:
-            data.waterfall_compression === 'none' ? 'none' : prev.waterfall_compression,
+            data.waterfall_compression === 'none'
+              ? 'none'
+              : data.waterfall_compression === 'zstd'
+              ? 'zstd'
+              : prev.waterfall_compression,
           waterfall_brightness_offset:
             data.waterfall_brightness_offset ?? prev.waterfall_brightness_offset,
           waterfall_colormap: data.waterfall_colormap || prev.waterfall_colormap,
@@ -635,6 +663,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   });
   const [storageSaving, setStorageSaving] = useState(false);
   const [storageSaved, setStorageSaved] = useState(false);
+  const [storageError, setStorageError] = useState<string | null>(null);
 
   // Tab 6: Password State
   const [currentPassword, setCurrentPassword] = useState('');
@@ -649,11 +678,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleSaveDongleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setDongleError(null);
+    setDongleSaved(false);
     setDongleSaving(true);
     try {
       await onSaveDongle(dongleConfig);
       setDongleSaved(true);
       setTimeout(() => setDongleSaved(false), 2500);
+    } catch (err: any) {
+      setDongleError(err?.message || 'Failed to save dongle configuration.');
+      setDongleSaved(false);
     } finally {
       setDongleSaving(false);
     }
@@ -661,6 +695,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleSaveWaterfallSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (
+      !Number.isFinite(waterfallSettings.waterfall_min_db) ||
+      !Number.isFinite(waterfallSettings.waterfall_max_db)
+    ) {
+      setWaterfallError('Min dB floor and Max dB ceiling must be valid numbers.');
+      return;
+    }
     if (waterfallSettings.waterfall_min_db >= waterfallSettings.waterfall_max_db) {
       setWaterfallError('Min dB floor must be strictly less than Max dB ceiling.');
       return;
@@ -708,6 +749,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleSaveRecordingSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setRecordingError(null);
+    setRecordingSaved(false);
     setRecordingSaving(true);
     try {
       if (onSaveRecording) {
@@ -735,7 +778,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setRecordingSaved(true);
       setTimeout(() => setRecordingSaved(false), 2500);
       fetchServerSettingsAndTime();
-    } catch {
+    } catch (err: any) {
+      setRecordingError(err?.message || 'Failed to save recording settings.');
       setRecordingSaved(false);
     } finally {
       setRecordingSaving(false);
@@ -744,11 +788,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleSaveStorageSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setStorageError(null);
+    setStorageSaved(false);
     setStorageSaving(true);
     try {
       await onSaveStorage(storageSettings);
       setStorageSaved(true);
       setTimeout(() => setStorageSaved(false), 2500);
+    } catch (err: any) {
+      setStorageError(err?.message || 'Failed to save storage settings.');
+      setStorageSaved(false);
     } finally {
       setStorageSaving(false);
     }
@@ -1078,6 +1127,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
+                {dongleError && (
+                  <div
+                    role="alert"
+                    className="flex items-center gap-2 p-2.5 rounded-inputs bg-nvr-rec/10 border border-nvr-rec/40 text-nvr-rec text-xs font-mono"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{dongleError}</span>
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between pt-3 border-t border-nvr-border">
                   <div className="flex items-center gap-2">
                     {onRestartDongle && (
@@ -1148,8 +1207,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     submitLabel="Save Channel"
                     sampleRate={activeSampleRate}
                     onCancel={() => setShowAddPreset(false)}
-                    onSubmit={({ name, category, frequencies }) => {
-                      onSavePreset?.({
+                    onSubmit={async ({ name, category, frequencies }) => {
+                      await onSavePreset?.({
                         name,
                         category,
                         frequencies,
@@ -1177,8 +1236,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     }))}
                     sampleRate={activeSampleRate}
                     onCancel={() => setEditingPreset(null)}
-                    onSubmit={({ name, category, frequencies }) => {
-                      onSavePreset?.({
+                    onSubmit={async ({ name, category, frequencies }) => {
+                      await onSavePreset?.({
                         id: editingPreset.id,
                         name,
                         category,
@@ -1440,13 +1499,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       id="wf-min-db"
                       type="number"
                       aria-label="Min dB Floor"
-                      value={waterfallSettings.waterfall_min_db}
-                      onChange={(e) =>
-                        setWaterfallSettings({
-                          ...waterfallSettings,
-                          waterfall_min_db: parseFloat(e.target.value) || -105,
-                        })
+                      value={
+                        Number.isFinite(waterfallSettings.waterfall_min_db)
+                          ? waterfallSettings.waterfall_min_db
+                          : ''
                       }
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (raw === '') {
+                          setWaterfallSettings({
+                            ...waterfallSettings,
+                            waterfall_min_db: Number.NaN,
+                          });
+                        } else {
+                          const parsed = parseFloat(raw);
+                          setWaterfallSettings({
+                            ...waterfallSettings,
+                            waterfall_min_db: Number.isFinite(parsed) ? parsed : Number.NaN,
+                          });
+                        }
+                      }}
                       className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text font-mono outline-none"
                     />
                   </div>
@@ -1459,13 +1531,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       id="wf-max-db"
                       type="number"
                       aria-label="Max dB Ceiling"
-                      value={waterfallSettings.waterfall_max_db}
-                      onChange={(e) =>
-                        setWaterfallSettings({
-                          ...waterfallSettings,
-                          waterfall_max_db: parseFloat(e.target.value) ?? -15,
-                        })
+                      value={
+                        Number.isFinite(waterfallSettings.waterfall_max_db)
+                          ? waterfallSettings.waterfall_max_db
+                          : ''
                       }
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (raw === '') {
+                          setWaterfallSettings({
+                            ...waterfallSettings,
+                            waterfall_max_db: Number.NaN,
+                          });
+                        } else {
+                          const parsed = parseFloat(raw);
+                          setWaterfallSettings({
+                            ...waterfallSettings,
+                            waterfall_max_db: Number.isFinite(parsed) ? parsed : Number.NaN,
+                          });
+                        }
+                      }}
                       className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text font-mono outline-none"
                     />
                   </div>
@@ -1704,6 +1789,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </select>
                 </div>
 
+                {recordingError && (
+                  <div
+                    role="alert"
+                    className="flex items-center gap-2 p-2.5 rounded-inputs bg-nvr-rec/10 border border-nvr-rec/40 text-nvr-rec text-xs font-mono"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{recordingError}</span>
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between pt-3 border-t border-nvr-border">
                   {recordingSaved ? (
                     <span className="text-xs text-nvr-ok flex items-center gap-1.5 font-mono">
@@ -1834,6 +1929,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <span className="text-nvr-warn font-medium">Starred Transmissions Policy:</span> Calls
                   marked with a star are permanently protected and will never be removed by the auto-retention purge.
                 </div>
+
+                {storageError && (
+                  <div
+                    role="alert"
+                    className="flex items-center gap-2 p-2.5 rounded-inputs bg-nvr-rec/10 border border-nvr-rec/40 text-nvr-rec text-xs font-mono"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{storageError}</span>
+                  </div>
+                )}
 
                 <div className="flex items-center justify-between pt-3 border-t border-nvr-border">
                   {storageSaved ? (

@@ -207,6 +207,16 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
     [token]
   );
 
+  const parseApiError = async (res: Response, fallback: string): Promise<string> => {
+    try {
+      const body = await res.json();
+      if (typeof body?.detail === 'string' && body.detail.trim()) return body.detail;
+      if (typeof body?.message === 'string' && body.message.trim()) return body.message;
+      if (typeof body?.error === 'string' && body.error.trim()) return body.error;
+    } catch {}
+    return `${fallback} (${res.status})`;
+  };
+
   // Fetch CPU, RAM & Storage stats
   const fetchSystemStats = useCallback(() => {
     authFetch('/api/system/stats')
@@ -522,25 +532,23 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
 
   // ChannelSidebar Handlers
   const handleActivateChannel = async (presetId: string | number) => {
-    setActiveChannelId(presetId);
-    try {
-      const res = await authFetch(`/api/radio/activate-channel/${presetId}`, {
-        method: 'POST',
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.active_channel_id !== undefined) setActiveChannelId(data.active_channel_id);
-        if (data.active_channel_name !== undefined) setActiveChannelName(data.active_channel_name);
-        if (data.tuner_center_hz) setTunerCenterHz(data.tuner_center_hz);
-        if (typeof data.focused_slot === 'number') {
-          setFocusedSlot(data.focused_slot);
-          focusedSlotRef.current = data.focused_slot;
-        }
-        if (Array.isArray(data.channels)) {
-          setChannels(data.channels);
-        }
-      }
-    } catch {}
+    const res = await authFetch(`/api/radio/activate-channel/${presetId}`, {
+      method: 'POST',
+    });
+    if (!res.ok) {
+      throw new Error(await parseApiError(res, 'Failed to activate channel'));
+    }
+    const data = await res.json();
+    setActiveChannelId(data.active_channel_id !== undefined ? data.active_channel_id : presetId);
+    if (data.active_channel_name !== undefined) setActiveChannelName(data.active_channel_name);
+    if (data.tuner_center_hz) setTunerCenterHz(data.tuner_center_hz);
+    if (typeof data.focused_slot === 'number') {
+      setFocusedSlot(data.focused_slot);
+      focusedSlotRef.current = data.focused_slot;
+    }
+    if (Array.isArray(data.channels)) {
+      setChannels(data.channels);
+    }
   };
 
   const handleFocusSlot = async (slot: number) => {
@@ -609,21 +617,20 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
 
   // Presets CRUD Handlers
   const handleSavePreset = async (preset: Omit<RadioPreset, 'id'> | RadioPreset) => {
-    try {
-      const isUpdate = 'id' in preset && preset.id !== undefined && preset.id !== null;
-      const url = isUpdate ? `/api/radio/presets/${preset.id}` : '/api/radio/presets';
-      const method = isUpdate ? 'PUT' : 'POST';
+    const isUpdate = 'id' in preset && preset.id !== undefined && preset.id !== null;
+    const url = isUpdate ? `/api/radio/presets/${preset.id}` : '/api/radio/presets';
+    const method = isUpdate ? 'PUT' : 'POST';
 
-      const res = await authFetch(url, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(preset),
-      });
-      if (res.ok) {
-        const saved = await res.json();
-        setPresets((prev) => [...prev.filter((p) => p.id !== saved.id), saved]);
-      }
-    } catch {}
+    const res = await authFetch(url, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(preset),
+    });
+    if (!res.ok) {
+      throw new Error(await parseApiError(res, 'Failed to save channel preset'));
+    }
+    const saved = await res.json();
+    setPresets((prev) => [...prev.filter((p) => p.id !== saved.id), saved]);
   };
 
   const handleDeletePreset = async (presetId: string | number) => {
@@ -830,17 +837,18 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
 
   // Settings Handlers
   const handleSaveDongleConfig = async (newConfig: DongleHardwareConfig) => {
-    try {
-      await authFetch('/api/radio/dongle-config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newConfig),
-      });
-      if (newConfig.rf_gain !== undefined) setRfGain(newConfig.rf_gain);
-      if (newConfig.ppm_offset !== undefined) setPpmOffset(newConfig.ppm_offset);
-      if (newConfig.sample_rate !== undefined) setSampleRate(newConfig.sample_rate);
-      setDongleExtraConfig((prev) => ({ ...prev, ...newConfig }));
-    } catch {}
+    const res = await authFetch('/api/radio/dongle-config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newConfig),
+    });
+    if (!res.ok) {
+      throw new Error(await parseApiError(res, 'Failed to save dongle configuration'));
+    }
+    if (newConfig.rf_gain !== undefined) setRfGain(newConfig.rf_gain);
+    if (newConfig.ppm_offset !== undefined) setPpmOffset(newConfig.ppm_offset);
+    if (newConfig.sample_rate !== undefined) setSampleRate(newConfig.sample_rate);
+    setDongleExtraConfig((prev) => ({ ...prev, ...newConfig }));
   };
 
   const handleRestartDongle = async () => {
@@ -860,22 +868,21 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
   };
 
   const handleSaveStorageConfig = async (newSettings: StorageSettings) => {
-    try {
-      const res = await authFetch('/api/system/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newSettings),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setStorageSettings({
-          retention_days: data.retention_days ?? newSettings.retention_days,
-          max_disk_usage_percent: data.max_disk_usage_percent ?? newSettings.max_disk_usage_percent,
-          audio_format: data.audio_format ?? newSettings.audio_format,
-        });
-        fetchSystemStats();
-      }
-    } catch {}
+    const res = await authFetch('/api/system/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newSettings),
+    });
+    if (!res.ok) {
+      throw new Error(await parseApiError(res, 'Failed to save storage settings'));
+    }
+    const data = await res.json();
+    setStorageSettings({
+      retention_days: data.retention_days ?? newSettings.retention_days,
+      max_disk_usage_percent: data.max_disk_usage_percent ?? newSettings.max_disk_usage_percent,
+      audio_format: data.audio_format ?? newSettings.audio_format,
+    });
+    fetchSystemStats();
   };
 
   const handleSaveWaterfallConfig = async (newWf: WaterfallBackendSettings) => {

@@ -51,7 +51,7 @@ export const HistoryDatePicker: React.FC<HistoryDatePickerProps> = ({
   }, [selectedDate]);
 
   useEffect(() => {
-    if (externalActiveDates && externalActiveDates.length > 0) return;
+    if (externalActiveDates !== undefined) return;
 
     let isMounted = true;
     const monthStr = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`;

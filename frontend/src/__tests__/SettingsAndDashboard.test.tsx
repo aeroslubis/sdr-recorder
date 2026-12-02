@@ -172,7 +172,9 @@ describe('Task 10: 7-Tab SettingsModal & Single-Screen NVR DashboardLayout', () 
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     const saveBtn = screen.getByRole('button', { name: /save channel/i });
     expect(saveBtn).not.toBeDisabled();
-    fireEvent.click(saveBtn);
+    await act(async () => {
+      fireEvent.click(saveBtn);
+    });
 
     expect(onSavePreset).toHaveBeenCalledTimes(1);
     expect(onSavePreset).toHaveBeenCalledWith(
@@ -492,6 +494,224 @@ describe('Task 10: 7-Tab SettingsModal & Single-Screen NVR DashboardLayout', () 
     expect(
       sentWsMessages.some((m) => m.includes('"type":"set_unsquelched"') && m.includes('true'))
     ).toBe(true);
+
+    vi.unstubAllGlobals();
+  });
+
+  test('test_settings_modal_shows_inline_errors_on_failed_dongle_storage_and_preset_saves', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === '/api/radio/devices') {
+        return new Response(JSON.stringify([{ index: 0, name: 'RTL2838 #0', available: true }]), {
+          status: 200,
+        });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    const onSaveDongle = vi.fn().mockRejectedValue(new Error('Invalid sample rate rejected (400)'));
+    const onSaveStorage = vi.fn().mockRejectedValue(new Error('Database write failed (500)'));
+    const onSavePreset = vi.fn().mockRejectedValue(new Error('Duplicate preset name (400)'));
+
+    render(
+      <ThemeProvider>
+        <UiSettingsProvider>
+          <SettingsModal
+            isOpen={true}
+            initialTab="dongle"
+            onClose={vi.fn()}
+            onSaveDongle={onSaveDongle}
+            onSaveStorage={onSaveStorage}
+            onChangePassword={vi.fn()}
+            presets={[]}
+            onSavePreset={onSavePreset}
+          />
+        </UiSettingsProvider>
+      </ThemeProvider>
+    );
+
+    // 1. Failed dongle save shows error banner, NOT false success
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /apply & reconfigure dongle/i }));
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(/invalid sample rate rejected/i);
+    expect(screen.queryByText(/configuration saved and applied/i)).not.toBeInTheDocument();
+
+    // 2. Failed storage save shows error banner, NOT false success
+    fireEvent.click(screen.getByRole('tab', { name: /^storage$/i }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /save storage/i }));
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(/database write failed/i);
+    expect(screen.queryByText(/storage settings saved/i)).not.toBeInTheDocument();
+
+    // 3. Failed preset save keeps form open and displays error banner
+    fireEvent.click(screen.getByRole('tab', { name: /^channels$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /add new channel/i }));
+    fireEvent.change(screen.getByPlaceholderText(/e\.g\. tower 1/i), {
+      target: { value: 'Tower Dup' },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /save channel/i }));
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(/duplicate preset name/i);
+    expect(screen.getByText(/add channel preset/i)).toBeInTheDocument();
+  });
+
+  test('test_settings_preserves_zero_db_and_blocks_empty_nan_numeric_inputs', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }));
+    const onSaveWaterfall = vi.fn().mockResolvedValue(undefined);
+    const onSavePreset = vi.fn();
+
+    render(
+      <ThemeProvider>
+        <UiSettingsProvider>
+          <SettingsModal
+            isOpen={true}
+            initialTab="waterfall"
+            onClose={vi.fn()}
+            onSaveDongle={vi.fn()}
+            onSaveStorage={vi.fn()}
+            onSaveWaterfall={onSaveWaterfall}
+            onChangePassword={vi.fn()}
+            presets={[]}
+            onSavePreset={onSavePreset}
+          />
+        </UiSettingsProvider>
+      </ThemeProvider>
+    );
+
+    const minDbInput = screen.getByLabelText(/min db floor/i) as HTMLInputElement;
+    const maxDbInput = screen.getByLabelText(/max db ceiling/i) as HTMLInputElement;
+
+    // Entering empty string produces NaN state and must NOT bypass validation
+    fireEvent.change(maxDbInput, { target: { value: '' } });
+    expect(maxDbInput.value).toBe('');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /save waterfall settings/i }));
+    });
+    expect(onSaveWaterfall).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(/valid numbers/i);
+
+    // Entering 0 for maxDb preserves 0 (not falsy fallback to -15)
+    fireEvent.change(minDbInput, { target: { value: '-90' } });
+    fireEvent.change(maxDbInput, { target: { value: '0' } });
+    expect(maxDbInput.value).toBe('0');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /save waterfall settings/i }));
+    });
+    expect(onSaveWaterfall).toHaveBeenCalledWith(
+      expect.objectContaining({
+        waterfall_min_db: -90,
+        waterfall_max_db: 0,
+      })
+    );
+
+    // Entering 0 for squelch_threshold in Channels tab preserves 0, empty blocks submit
+    fireEvent.click(screen.getByRole('tab', { name: /^channels$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /add new channel/i }));
+    fireEvent.change(screen.getByPlaceholderText(/e\.g\. tower 1/i), {
+      target: { value: 'Zero Sql Test' },
+    });
+
+    const sqlInput = screen.getByLabelText(/sub-channel squelch 1/i) as HTMLInputElement;
+    fireEvent.change(sqlInput, { target: { value: '' } });
+    expect(sqlInput.value).toBe('');
+    expect(screen.getByRole('alert')).toHaveTextContent(/squelch threshold/i);
+    expect(screen.getByRole('button', { name: /save channel/i })).toBeDisabled();
+
+    fireEvent.change(sqlInput, { target: { value: '0' } });
+    expect(sqlInput.value).toBe('0');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /save channel/i }));
+    });
+    expect(onSavePreset).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Zero Sql Test',
+        squelch_threshold: 0,
+      })
+    );
+  });
+
+  test('test_dashboard_surfaces_http_error_on_failed_dongle_and_storage_post', async () => {
+    class MockWs {
+      static OPEN = 1;
+      readyState = 1;
+      binaryType = 'blob';
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: any }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      send = vi.fn();
+      close = vi.fn();
+    }
+    vi.stubGlobal('WebSocket', MockWs as any);
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === '/api/radio/dongle-config' && init?.method === 'POST') {
+        return new Response(JSON.stringify({ detail: 'Dongle hardware busy' }), { status: 400 });
+      }
+      if (url === '/api/system/settings' && init?.method === 'POST') {
+        return new Response(JSON.stringify({ detail: 'Disk settings invalid' }), { status: 500 });
+      }
+      if (url === '/api/radio/devices') {
+        return new Response(JSON.stringify([{ index: 0, name: 'RTL2838 #0', available: true }]), {
+          status: 200,
+        });
+      }
+      if (url.includes('/api/radio/status')) {
+        return new Response(
+          JSON.stringify({
+            frequency_hz: 118200000,
+            modulation: 'AM',
+            rf_gain: 38.6,
+            ppm_offset: 0,
+            sample_rate: 2048000,
+            hardware_connected: true,
+            channels: [],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/api/system/stats')) {
+        return new Response(
+          JSON.stringify({
+            hardware_connected: true,
+            storage: { used_gb: 10, total_gb: 100 },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/api/recordings') || url.includes('/api/radio/presets')) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    render(
+      <ThemeProvider>
+        <UiSettingsProvider>
+          <DashboardLayout />
+        </UiSettingsProvider>
+      </ThemeProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /open settings/i }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /apply & reconfigure dongle/i }));
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(/dongle hardware busy/i);
+    expect(screen.queryByText(/configuration saved and applied/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: /^storage$/i }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /save storage/i }));
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(/disk settings invalid/i);
+    expect(screen.queryByText(/storage settings saved/i)).not.toBeInTheDocument();
 
     vi.unstubAllGlobals();
   });
