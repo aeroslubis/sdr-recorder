@@ -2,7 +2,9 @@ import React, { useRef, useCallback, useState, useEffect } from 'react';
 import { ChevronsLeftRight } from 'lucide-react';
 
 export interface SMeterBarProps {
-  rssi: number; // in dBFS, range -100 to 0
+  rssi?: number; // Legacy/fallback level in dBFS, range -100 to 0
+  squelchMetricDbfs?: number; // Hybrid squelch metric in dBFS (-100 to 0)
+  rfRssiDbfs?: number; // Pre-demodulation RF channel RSSI in dBFS (-100 to 0)
   squelchThreshold: number; // in dBFS, range -100 to 0
   squelchOpen: boolean;
   onSquelchChange?: (newThreshold: number) => void;
@@ -11,12 +13,14 @@ export interface SMeterBarProps {
 }
 
 /**
- * Real-time RSSI meter (-100 to 0 dBFS) with phosphor green / gradient bar,
- * interactive draggable squelch threshold marker needle with numerical readout,
- * and squelch open/closed indicator.
+ * Real-time S-Meter (-100 to 0 dBFS) plotting hybrid `squelch_metric_dbfs`
+ * against an interactive draggable `squelch_threshold` needle marker,
+ * with optional `rf_rssi_dbfs` telemetry readout.
  */
 export const SMeterBar: React.FC<SMeterBarProps> = ({
   rssi,
+  squelchMetricDbfs,
+  rfRssiDbfs,
   squelchThreshold,
   squelchOpen,
   onSquelchChange,
@@ -34,13 +38,15 @@ export const SMeterBar: React.FC<SMeterBarProps> = ({
     };
   }, []);
 
-  // Clamp RSSI and displayed squelch (preview while dragging, committed prop otherwise) to [-100, 0]
+  const rawMetric = squelchMetricDbfs ?? rssi ?? -100;
   const activeThreshold = dragThreshold !== null ? dragThreshold : squelchThreshold;
-  const clampedRssi = Math.max(-100, Math.min(0, rssi));
+  const clampedMetric = Math.max(-100, Math.min(0, rawMetric));
+  const clampedRfRssi =
+    rfRssiDbfs !== undefined ? Math.max(-100, Math.min(0, rfRssiDbfs)) : null;
   const clampedThreshold = Math.max(-100, Math.min(0, activeThreshold));
 
   // Convert dBFS (-100 to 0) to percentage (0% to 100%)
-  const rssiPercent = ((clampedRssi + 100) / 100) * 100;
+  const metricPercent = ((clampedMetric + 100) / 100) * 100;
   const thresholdPercent = ((clampedThreshold + 100) / 100) * 100;
 
   const computeThresholdFromClientX = useCallback((clientX: number): number | null => {
@@ -113,21 +119,30 @@ export const SMeterBar: React.FC<SMeterBarProps> = ({
   );
 
   const isBypass = clampedThreshold <= -98;
+  const metricLabel = squelchMetricDbfs !== undefined ? 'Metric:' : 'RSSI:';
 
   return (
     <div className={`flex flex-col gap-1.5 w-full select-none ${className}`}>
       {/* Readout Header */}
-      <div className="flex items-center justify-between text-xs font-mono">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs font-mono">
         <div className="flex items-center gap-2">
-          <span className="text-smoke text-[11px] font-sans">RSSI:</span>
-          <span className="text-snow font-medium">
-            {clampedRssi.toFixed(1)} dBFS
+          <span className="text-nvr-muted text-[11px] font-sans">{metricLabel}</span>
+          <span className="text-nvr-text font-medium">
+            {clampedMetric.toFixed(1)} dBFS
           </span>
+          {clampedRfRssi !== null && (
+            <>
+              <span className="text-nvr-muted text-[11px] font-sans ml-1">RF:</span>
+              <span className="text-nvr-muted font-medium">
+                {clampedRfRssi.toFixed(1)} dBFS
+              </span>
+            </>
+          )}
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="text-smoke text-[11px] font-sans">SQL:</span>
-          <span className={isBypass ? 'text-amber-400 font-semibold' : 'text-silver-mist'}>
+        <div className="flex items-center gap-1.5">
+          <span className="text-nvr-muted text-[11px] font-sans">SQL:</span>
+          <span className={isBypass ? 'text-nvr-warn font-semibold' : 'text-nvr-muted'}>
             {isBypass ? 'BYPASS' : `${clampedThreshold.toFixed(1)} dBFS`}
           </span>
         </div>
@@ -137,12 +152,12 @@ export const SMeterBar: React.FC<SMeterBarProps> = ({
       <div
         ref={barRef}
         onPointerDown={handlePointerDown}
-        className={`relative h-6 w-full bg-ash border border-charcoal rounded-inputs overflow-hidden ${
+        className={`relative h-6 w-full bg-nvr-surface border border-nvr-border rounded-inputs overflow-hidden ${
           disabled ? 'cursor-not-allowed opacity-90' : 'cursor-ew-resize group'
         }`}
         title={
           disabled
-            ? `Auto Squelch active (${clampedThreshold.toFixed(1)} dBFS locked). Disable SQL AUTO to adjust manually.`
+            ? `Auto Squelch active (${clampedThreshold.toFixed(1)} dBFS locked). Disable Auto-Squelch to adjust manually.`
             : `Click or drag to set squelch threshold (currently ${clampedThreshold.toFixed(1)} dBFS)`
         }
         role="slider"
@@ -157,33 +172,33 @@ export const SMeterBar: React.FC<SMeterBarProps> = ({
           {Array.from({ length: 11 }).map((_, i) => (
             <div
               key={i}
-              className={`h-full w-px ${i % 2 === 0 ? 'bg-charcoal' : 'bg-slate/40'}`}
+              className={`h-full w-px ${i % 2 === 0 ? 'bg-nvr-border' : 'bg-nvr-border/40'}`}
             />
           ))}
         </div>
 
-        {/* Real-time RSSI Level Fill Bar */}
+        {/* Real-time Squelch Metric Level Fill Bar */}
         <div
-          className="absolute top-0 bottom-0 left-0 transition-[width] duration-75 ease-out rounded-l-[7px]"
+          className="absolute top-0 bottom-0 left-0 transition-[width] duration-75 ease-out rounded-l-[5px]"
           style={{
-            width: `${rssiPercent}%`,
+            width: `${metricPercent}%`,
             background: squelchOpen
-              ? 'linear-gradient(90deg, #1f4b37 0%, #00c573 60%, #3ecf8e 100%)'
-              : 'linear-gradient(90deg, #2e2e2e 0%, #4d4d4d 70%, #898989 100%)',
+              ? 'linear-gradient(90deg, rgb(var(--nvr-ok-rgb) / 0.35) 0%, rgb(var(--nvr-ok-rgb) / 0.85) 65%, rgb(var(--nvr-ok-rgb)) 100%)'
+              : 'linear-gradient(90deg, rgb(var(--nvr-muted-rgb) / 0.25) 0%, rgb(var(--nvr-muted-rgb) / 0.55) 75%, rgb(var(--nvr-muted-rgb) / 0.8) 100%)',
           }}
         />
 
         {/* Squelch Needle Marker */}
         <div
-          className={`absolute top-0 bottom-0 w-1.5 -ml-[3px] bg-snow z-10 pointer-events-none shadow-sm flex items-center justify-center ${
+          className={`absolute top-0 bottom-0 w-1.5 -ml-[3px] bg-nvr-text z-10 pointer-events-none shadow-sm flex items-center justify-center ${
             isDragging ? '' : 'transition-[left] duration-75'
           }`}
           style={{ left: `${thresholdPercent}%` }}
         >
-          <div className="w-0.5 h-full bg-obsidian" />
+          <div className="w-0.5 h-full bg-nvr-bg" />
           {!disabled && (
             <div
-              className={`absolute flex items-center justify-center w-3.5 h-4 rounded-sm bg-snow text-obsidian shadow transition-opacity ${
+              className={`absolute flex items-center justify-center w-3.5 h-4 rounded-sm bg-nvr-text text-nvr-bg shadow transition-opacity ${
                 isDragging ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
               }`}
             >
@@ -194,7 +209,7 @@ export const SMeterBar: React.FC<SMeterBarProps> = ({
       </div>
 
       {/* dBFS Scale markings */}
-      <div className="flex justify-between text-[10px] text-smoke font-mono px-0.5 pointer-events-none">
+      <div className="flex justify-between text-[10px] text-nvr-muted font-mono px-0.5 pointer-events-none">
         <span>-100</span>
         <span>-80</span>
         <span>-60</span>
