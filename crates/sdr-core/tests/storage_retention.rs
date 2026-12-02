@@ -1,0 +1,404 @@
+use std::fs;
+use std::path::Path;
+
+use chrono::{Duration, TimeZone, Utc};
+use rusqlite::params;
+use sdr_core::config::AppConfig;
+use sdr_core::db::{init_db, open_connection};
+use sdr_core::dsp::pipeline::CompletedTransmission;
+use sdr_core::models::Modulation;
+use sdr_core::storage::audio_writer::save_transmission;
+use sdr_core::storage::retention::{
+    run_retention_purge, run_retention_purge_with_usage, DiskUsage,
+};
+use sdr_core::utils::timezone::resolve_timezone;
+use tempfile::TempDir;
+
+fn setup_test_db(tmp: &TempDir, tz: &str) -> rusqlite::Connection {
+    let db_path = tmp.path().join("sdr_recorder.db");
+    let cfg = AppConfig {
+        storage_dir: tmp.path().to_path_buf(),
+        recordings_dir: tmp.path().join("recordings"),
+        db_path: db_path.clone(),
+        ..Default::default()
+    };
+
+    init_db(&db_path, &cfg).expect("init_db");
+    let conn = open_connection(&db_path).expect("open_connection");
+    conn.execute(
+        "UPDATE system_settings SET server_timezone = ?1 WHERE id = 1",
+        params![tz],
+    )
+    .expect("set server_timezone");
+    conn
+}
+
+fn make_sine_samples(sample_rate: u32, duration_ms: u32, peak: i16) -> Vec<i16> {
+    let count = (sample_rate as usize * duration_ms as usize) / 1000;
+    (0..count)
+        .map(|i| {
+            let phase = 2.0 * std::f64::consts::PI * 1000.0 * (i as f64 / sample_rate as f64);
+            (phase.sin() * f64::from(peak)).round() as i16
+        })
+        .collect()
+}
+
+fn make_transmission(
+    frequency_hz: u64,
+    start_time: chrono::DateTime<Utc>,
+    samples: Vec<i16>,
+) -> CompletedTransmission {
+    let duration_sec = samples.len() as f64 / 24_000.0;
+    CompletedTransmission {
+        slot: 0,
+        name: "Tower".to_string(),
+        frequency_hz,
+        modulation: Modulation::Am,
+        start_time,
+        end_time: start_time + Duration::milliseconds((duration_sec * 1000.0).round() as i64),
+        duration_sec,
+        peak_rssi_dbfs: -24.5,
+        sample_rate: 24_000,
+        samples,
+    }
+}
+
+#[test]
+fn test_save_wav_and_flac_pure_rust_with_peak_normalization() {
+    let tmp = TempDir::new().expect("temp dir");
+    let conn = setup_test_db(&tmp, "UTC");
+
+    let start = Utc.with_ymd_and_hms(2026, 12, 2, 14, 5, 9).unwrap();
+    // Peak 10_000 >= 500 -> gain = min(6.0, 28000 / 10000) = 2.8 -> peak becomes 28_000.
+    let samples = make_sine_samples(24_000, 250, 10_000);
+    let tx_wav = make_transmission(118_200_000, start, samples.clone());
+
+    let wav_rec =
+        save_transmission(&conn, tmp.path(), &tx_wav, "wav", None).expect("save wav transmission");
+
+    let expected_wav_path = tmp
+        .path()
+        .join("recordings")
+        .join("2026-12-02")
+        .join("ch_118200000_20261202_140509.wav");
+    assert_eq!(Path::new(&wav_rec.file_path), expected_wav_path);
+    assert!(expected_wav_path.exists(), "WAV file must exist on disk");
+
+    let wav_meta = fs::metadata(&expected_wav_path).expect("wav metadata");
+    assert_eq!(wav_rec.file_size_bytes, wav_meta.len());
+    assert_eq!(wav_rec.is_starred, 0);
+
+    let mut reader = hound::WavReader::open(&expected_wav_path).expect("open saved WAV");
+    assert_eq!(reader.spec().channels, 1);
+    assert_eq!(reader.spec().sample_rate, 24_000);
+    assert_eq!(reader.spec().bits_per_sample, 16);
+    let read_samples: Vec<i16> = reader
+        .samples::<i16>()
+        .map(|s| s.expect("valid sample"))
+        .collect();
+    let max_abs = read_samples
+        .iter()
+        .map(|&s| (s as i32).abs())
+        .max()
+        .unwrap_or(0);
+    assert!(
+        (27_900..=28_010).contains(&max_abs),
+        "expected normalized peak near 28000, got {max_abs}"
+    );
+
+    // Save a second transmission 1 second later as pure-Rust FLAC
+    let start_flac = Utc.with_ymd_and_hms(2026, 12, 2, 14, 5, 10).unwrap();
+    let tx_flac = make_transmission(118_200_000, start_flac, samples);
+    let flac_rec = save_transmission(&conn, tmp.path(), &tx_flac, "flac", None)
+        .expect("save flac transmission");
+
+    let expected_flac_path = tmp
+        .path()
+        .join("recordings")
+        .join("2026-12-02")
+        .join("ch_118200000_20261202_140510.flac");
+    assert_eq!(Path::new(&flac_rec.file_path), expected_flac_path);
+    assert!(expected_flac_path.exists(), "FLAC file must exist on disk");
+
+    let flac_bytes = fs::read(&expected_flac_path).expect("read flac bytes");
+    assert!(
+        flac_bytes.starts_with(b"fLaC"),
+        "FLAC file must begin with fLaC magic bytes"
+    );
+    assert_eq!(flac_rec.file_size_bytes, flac_bytes.len() as u64);
+
+    let db_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM transmissions", [], |r| r.get(0))
+        .expect("count transmissions");
+    assert_eq!(db_count, 2);
+}
+
+#[test]
+fn test_missing_ffmpeg_falls_back_to_wav() {
+    let tmp = TempDir::new().expect("temp dir");
+    let conn = setup_test_db(&tmp, "UTC");
+
+    let start = Utc.with_ymd_and_hms(2026, 12, 2, 15, 0, 0).unwrap();
+    let samples = make_sine_samples(24_000, 200, 4_000);
+    let tx = make_transmission(121_500_000, start, samples);
+
+    let rec = save_transmission(&conn, tmp.path(), &tx, "opus", None)
+        .expect("opus without ffmpeg must fall back to wav");
+
+    assert!(
+        rec.file_path.ends_with(".wav"),
+        "fallback path should end with .wav, got {}",
+        rec.file_path
+    );
+    assert!(Path::new(&rec.file_path).exists());
+
+    let db_path: String = conn
+        .query_row(
+            "SELECT file_path FROM transmissions WHERE id = ?1",
+            params![rec.id],
+            |r| r.get(0),
+        )
+        .expect("query inserted transmission");
+    assert_eq!(db_path, rec.file_path);
+
+    // Also test a failing/nonexistent ffmpeg path falls back cleanly to .wav
+    let tx2 = make_transmission(
+        121_500_000,
+        start + Duration::seconds(5),
+        make_sine_samples(24_000, 200, 4_000),
+    );
+    let rec2 = save_transmission(
+        &conn,
+        tmp.path(),
+        &tx2,
+        "mp3",
+        Some(Path::new("/nonexistent/ffmpeg-binary")),
+    )
+    .expect("failing ffmpeg must fall back to wav");
+    assert!(rec2.file_path.ends_with(".wav"));
+    assert!(Path::new(&rec2.file_path).exists());
+}
+
+#[test]
+fn test_retention_never_deletes_starred_recordings() {
+    let tmp = TempDir::new().expect("temp dir");
+    let conn = setup_test_db(&tmp, "UTC");
+
+    let old_day_dir = tmp.path().join("recordings").join("2026-11-01");
+    fs::create_dir_all(&old_day_dir).expect("create old day dir");
+
+    let unstarred_old_file = old_day_dir.join("ch_118200000_old_unstarred.wav");
+    let starred_old_file = old_day_dir.join("ch_118200000_old_starred.wav");
+    let recent_unstarred_file = tmp
+        .path()
+        .join("recordings")
+        .join("2026-12-02")
+        .join("ch_118200000_recent.wav");
+    fs::create_dir_all(recent_unstarred_file.parent().unwrap()).expect("create recent dir");
+
+    fs::write(&unstarred_old_file, vec![1u8; 512]).expect("write unstarred old");
+    fs::write(&starred_old_file, vec![2u8; 512]).expect("write starred old");
+    fs::write(&recent_unstarred_file, vec![3u8; 512]).expect("write recent");
+
+    let old_start = (Utc::now() - Duration::days(30)).to_rfc3339();
+    let old_end = (Utc::now() - Duration::days(30) + Duration::seconds(2)).to_rfc3339();
+    let recent_start = (Utc::now() - Duration::days(1)).to_rfc3339();
+    let recent_end = (Utc::now() - Duration::days(1) + Duration::seconds(2)).to_rfc3339();
+
+    conn.execute(
+        "INSERT INTO transmissions (
+            start_time, end_time, duration_sec, frequency_hz, modulation,
+            peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
+         ) VALUES (?1, ?2, 2.0, 118200000, 'AM', -30.0, ?3, 512, 0, NULL)",
+        params![old_start, old_end, unstarred_old_file.to_string_lossy()],
+    )
+    .expect("insert expired unstarred");
+
+    conn.execute(
+        "INSERT INTO transmissions (
+            start_time, end_time, duration_sec, frequency_hz, modulation,
+            peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
+         ) VALUES (?1, ?2, 2.0, 118200000, 'AM', -30.0, ?3, 512, 1, 'keep forever')",
+        params![old_start, old_end, starred_old_file.to_string_lossy()],
+    )
+    .expect("insert expired starred");
+
+    conn.execute(
+        "INSERT INTO transmissions (
+            start_time, end_time, duration_sec, frequency_hz, modulation,
+            peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
+         ) VALUES (?1, ?2, 2.0, 118200000, 'AM', -30.0, ?3, 512, 0, NULL)",
+        params![
+            recent_start,
+            recent_end,
+            recent_unstarred_file.to_string_lossy()
+        ],
+    )
+    .expect("insert recent unstarred");
+
+    let summary = run_retention_purge(&conn, tmp.path(), 14, 90).expect("run retention purge");
+    assert_eq!(summary.deleted_by_age, 1);
+    assert_eq!(summary.total_deleted, 1);
+
+    assert!(
+        !unstarred_old_file.exists(),
+        "expired unstarred file must be deleted"
+    );
+    assert!(
+        starred_old_file.exists(),
+        "expired starred file MUST remain intact"
+    );
+    assert!(
+        recent_unstarred_file.exists(),
+        "recent unstarred file must remain intact"
+    );
+
+    let remaining: Vec<(i32, String)> = {
+        let mut stmt = conn
+            .prepare("SELECT is_starred, file_path FROM transmissions ORDER BY id ASC")
+            .expect("prepare");
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .expect("query")
+            .collect::<Result<Vec<_>, _>>()
+            .expect("collect")
+    };
+    assert_eq!(remaining.len(), 2);
+    assert_eq!(remaining[0].0, 1);
+    assert_eq!(remaining[1].0, 0);
+}
+
+#[test]
+fn test_timezone_resolution_and_local_date_paths() {
+    assert_eq!(resolve_timezone("UTC"), chrono_tz::UTC);
+    assert_eq!(resolve_timezone("Asia/Tokyo"), chrono_tz::Asia::Tokyo);
+    let _auto_tz = resolve_timezone("auto");
+
+    let tmp = TempDir::new().expect("temp dir");
+    let conn = setup_test_db(&tmp, "Asia/Tokyo");
+
+    // 2026-12-02 20:15:30 UTC == 2026-12-03 05:15:30 +09:00 in Asia/Tokyo
+    let utc_time = Utc.with_ymd_and_hms(2026, 12, 2, 20, 15, 30).unwrap();
+    let tx = make_transmission(145_000_000, utc_time, make_sine_samples(24_000, 100, 3_000));
+    let rec = save_transmission(&conn, tmp.path(), &tx, "wav", None).expect("save with Tokyo tz");
+
+    let expected_path = tmp
+        .path()
+        .join("recordings")
+        .join("2026-12-03")
+        .join("ch_145000000_20261203_051530.wav");
+    assert_eq!(Path::new(&rec.file_path), expected_path);
+    assert!(rec.start_time.ends_with("+09:00"));
+}
+
+#[test]
+fn test_retention_fifo_disk_quota_eviction_preserves_starred() {
+    let tmp = TempDir::new().expect("temp dir");
+    let conn = setup_test_db(&tmp, "UTC");
+    let rec_dir = tmp.path().join("recordings").join("2026-12-01");
+    fs::create_dir_all(&rec_dir).expect("create dir");
+
+    let starred_file = rec_dir.join("starred.wav");
+    let oldest_unstarred = rec_dir.join("unstarred_1.wav");
+    let newer_unstarred = rec_dir.join("unstarred_2.wav");
+
+    fs::write(&starred_file, vec![1u8; 2_000]).expect("write starred");
+    fs::write(&oldest_unstarred, vec![2u8; 1_000]).expect("write unstarred 1");
+    fs::write(&newer_unstarred, vec![3u8; 1_000]).expect("write unstarred 2");
+
+    let now = Utc::now();
+    for (days_ago, path, size, starred) in [
+        (5, &starred_file, 2_000_i64, 1),
+        (3, &oldest_unstarred, 1_000_i64, 0),
+        (1, &newer_unstarred, 1_000_i64, 0),
+    ] {
+        let start = (now - Duration::days(days_ago)).to_rfc3339();
+        let end = (now - Duration::days(days_ago) + Duration::seconds(1)).to_rfc3339();
+        conn.execute(
+            "INSERT INTO transmissions (
+                start_time, end_time, duration_sec, frequency_hz, modulation,
+                peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
+             ) VALUES (?1, ?2, 1.0, 118200000, 'AM', -30.0, ?3, ?4, ?5, NULL)",
+            params![start, end, path.to_string_lossy(), size, starred],
+        )
+        .expect("insert row");
+    }
+
+    // 9_500 / 10_000 = 95% > 80% max. Must free > 1_500 bytes -> deletes both 1_000B unstarred
+    // recordings in FIFO order while keeping the 5-day-old starred recording intact.
+    let summary = run_retention_purge_with_usage(
+        &conn,
+        tmp.path(),
+        14,
+        80,
+        Some(DiskUsage {
+            total_bytes: 10_000,
+            used_bytes: 9_500,
+        }),
+    )
+    .expect("run quota purge");
+
+    assert_eq!(summary.deleted_by_age, 0);
+    assert_eq!(summary.deleted_by_quota, 2);
+    assert_eq!(summary.total_deleted, 2);
+    assert_eq!(summary.freed_bytes, 2_000);
+    assert!(starred_file.exists());
+    assert!(!oldest_unstarred.exists());
+    assert!(!newer_unstarred.exists());
+}
+
+#[test]
+fn test_quiet_noise_not_amplified_and_same_second_collision_suffix() {
+    let tmp = TempDir::new().expect("temp dir");
+    let conn = setup_test_db(&tmp, "UTC");
+
+    let start = Utc.with_ymd_and_hms(2026, 12, 2, 16, 0, 0).unwrap();
+    // Peak 250 < 500 -> should remain unamplified
+    let quiet_samples = make_sine_samples(24_000, 100, 250);
+    let tx1 = make_transmission(118_200_000, start, quiet_samples.clone());
+    let tx2 = make_transmission(118_200_000, start, quiet_samples);
+
+    let rec1 = save_transmission(&conn, tmp.path(), &tx1, "wav", None).expect("save first");
+    let rec2 = save_transmission(&conn, tmp.path(), &tx2, "wav", None).expect("save collision");
+
+    assert!(rec1.file_path.ends_with("ch_118200000_20261202_160000.wav"));
+    assert!(rec2
+        .file_path
+        .ends_with("ch_118200000_20261202_160000_1.wav"));
+
+    let mut reader = hound::WavReader::open(&rec1.file_path).expect("open quiet wav");
+    let peak = reader
+        .samples::<i16>()
+        .map(|s| i32::from(s.expect("sample")).abs())
+        .max()
+        .unwrap_or(0);
+    assert!(peak <= 255, "quiet noise must not be amplified, got {peak}");
+}
+
+#[cfg(unix)]
+#[test]
+fn test_ffmpeg_success_converts_to_opus_and_removes_temp_wav() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = TempDir::new().expect("temp dir");
+    let conn = setup_test_db(&tmp, "UTC");
+
+    let fake_ffmpeg = tmp.path().join("fake-ffmpeg.sh");
+    fs::write(
+        &fake_ffmpeg,
+        "#!/bin/sh\nfor last; do :; done\nprintf 'OggS-mock-opus' > \"$last\"\n",
+    )
+    .expect("write fake ffmpeg");
+    let mut perms = fs::metadata(&fake_ffmpeg).expect("stat").permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&fake_ffmpeg, perms).expect("chmod");
+
+    let start = Utc.with_ymd_and_hms(2026, 12, 2, 17, 30, 0).unwrap();
+    let tx = make_transmission(121_500_000, start, make_sine_samples(24_000, 100, 4_000));
+    let rec = save_transmission(&conn, tmp.path(), &tx, "opus", Some(&fake_ffmpeg))
+        .expect("save opus via ffmpeg");
+
+    assert!(rec.file_path.ends_with("ch_121500000_20261202_173000.opus"));
+    assert!(Path::new(&rec.file_path).exists());
+    let temp_wav = Path::new(&rec.file_path).with_extension("wav");
+    assert!(!temp_wav.exists(), "intermediate wav must be deleted");
+}
