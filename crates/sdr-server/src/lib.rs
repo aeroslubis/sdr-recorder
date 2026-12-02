@@ -3,5 +3,9 @@
 pub mod app;
 pub mod auth;
 pub mod error;
+pub mod ingest;
+pub mod retention_worker;
 pub mod routes;
 pub mod state;
+pub mod static_ui;
+pub mod ws;

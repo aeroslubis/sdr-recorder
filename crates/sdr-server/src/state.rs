@@ -11,6 +11,9 @@ use sdr_core::dsp::pipeline::ChannelTelemetry;
 use sdr_core::dsp::planner::compute_tuner_center;
 use sdr_core::models::{ActiveChannelSlot, Modulation, RadioConfig, SystemSettings};
 use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast;
+
+use crate::ws::LiveBroadcastEvent;
 
 /// Live hardware/DSP status snapshot returned by [`ReceiverController::status`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -91,6 +94,11 @@ pub trait ReceiverController: Send + Sync {
     async fn restart(&self, reset_usb: bool) -> anyhow::Result<RestartStatus>;
 
     async fn list_devices(&self) -> Vec<RadioDeviceInfo>;
+
+    /// Subscribe to live WebSocket broadcast events (`telemetry`, `0x01` audio, `0x02` waterfall).
+    fn subscribe_live(&self) -> Option<broadcast::Receiver<LiveBroadcastEvent>> {
+        None
+    }
 }
 
 #[derive(Debug, Default)]

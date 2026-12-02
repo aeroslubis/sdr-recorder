@@ -1,6 +1,7 @@
 //! CLI entry point for the SDR-Recorder NVR v2 Axum server.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use clap::Parser;
 use sdr_core::config::AppConfig;
@@ -9,6 +10,8 @@ use sdr_core::db::{
 };
 use sdr_server::app::build_router;
 use sdr_server::auth::reset_admin_password;
+use sdr_server::ingest::rtlsdr::IngestEngine;
+use sdr_server::retention_worker::spawn_retention_worker;
 use sdr_server::state::AppState;
 use tracing_subscriber::EnvFilter;
 
@@ -65,11 +68,24 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or_else(|| "0.0.0.0".to_string());
     let port = cli.port.unwrap_or(config.sdr_port);
     let addr: SocketAddr = format!("{host}:{port}").parse()?;
-    let state = AppState::with_stub(config, false, radio_cfg, active_channels, system_settings);
+    let engine = Arc::new(IngestEngine::new(
+        config.clone(),
+        radio_cfg,
+        active_channels,
+        system_settings,
+    ));
+    let ingest_handle = engine.start();
+    let retention_handle = spawn_retention_worker(config.clone());
+
+    let state = AppState::new(config, false, Arc::clone(&engine) as _);
     let router = build_router(state);
 
     tracing::info!(%addr, "starting SDR-Recorder NVR v2 server");
     let listener = tokio::net::TcpListener::bind(addr).await?;
     axum::serve(listener, router).await?;
+
+    engine.request_shutdown();
+    ingest_handle.abort();
+    retention_handle.abort();
     Ok(())
 }

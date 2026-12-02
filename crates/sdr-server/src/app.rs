@@ -1,7 +1,6 @@
-//! Axum router assembly, `/api/health`, CORS middleware, and JSON 404 fallback.
+//! Axum router assembly, `/api/health`, `/ws/live`, CORS middleware, and embedded static UI fallback.
 
 use axum::extract::State;
-use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -10,8 +9,10 @@ use tower_http::cors::{Any, CorsLayer};
 
 use crate::routes;
 use crate::state::AppState;
+use crate::static_ui;
+use crate::ws;
 
-/// Build the Axum application router with CORS, `/api/health`, REST sub-routers, and JSON `404` fallback.
+/// Build the Axum application router with CORS, `/api/health`, REST/WS routers, and embedded SPA fallback.
 pub fn build_router(state: AppState) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(Any)
@@ -20,11 +21,13 @@ pub fn build_router(state: AppState) -> Router {
 
     Router::new()
         .route("/api/health", get(health_check))
+        .route("/ws/live", get(ws::live::ws_handler))
+        .route("/live", get(ws::live::ws_handler))
         .nest("/api/auth", routes::auth::router())
         .nest("/api/radio", routes::radio::router())
         .nest("/api/recordings", routes::recordings::router())
         .nest("/api/system", routes::system::router())
-        .fallback(not_found_json)
+        .fallback(static_ui::static_handler)
         .layer(cors)
         .with_state(state)
 }
@@ -37,11 +40,4 @@ async fn health_check(State(state): State<AppState>) -> impl IntoResponse {
         "is_running": status.is_running,
         "requirements_ok": true,
     }))
-}
-
-async fn not_found_json() -> impl IntoResponse {
-    (
-        StatusCode::NOT_FOUND,
-        Json(json!({ "detail": "Not Found" })),
-    )
 }
