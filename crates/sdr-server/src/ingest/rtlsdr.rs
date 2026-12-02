@@ -237,6 +237,7 @@ struct SharedEngineState {
     active_channel_name: Option<String>,
     status: ReceiverStatus,
     active_dsp_tx: Option<mpsc::Sender<DspWork>>,
+    rf_generation: u64,
     pending_restart: bool,
     pending_usb_reset: bool,
 }
@@ -304,6 +305,7 @@ impl IngestEngine {
                 active_channel_name,
                 status: initial_status,
                 active_dsp_tx: None,
+                rf_generation: 0,
                 pending_restart: false,
                 pending_usb_reset: false,
             })),
@@ -338,13 +340,18 @@ impl IngestEngine {
         let mut logged_unavailable = false;
 
         while !self.shutdown_flag.load(Ordering::SeqCst) {
-            let (radio_cfg, tuner_center_hz, pending_usb_reset) = {
+            let (radio_cfg, tuner_center_hz, pending_usb_reset, spawn_gen) = {
                 let mut guard = self.shared.lock().expect("ingest shared lock poisoned");
                 guard.pending_restart = false;
                 let usb_reset = std::mem::take(&mut guard.pending_usb_reset);
                 let center = compute_center_from_slots(&guard.channels, &guard.radio_config)
                     .unwrap_or(guard.radio_config.frequency_hz);
-                (guard.radio_config.clone(), center, usb_reset)
+                (
+                    guard.radio_config.clone(),
+                    center,
+                    usb_reset,
+                    guard.rf_generation,
+                )
             };
 
             if pending_usb_reset {
@@ -355,12 +362,25 @@ impl IngestEngine {
                 })
                 .await;
                 tokio::time::sleep(Duration::from_millis(350)).await;
+                if self.shutdown_flag.load(Ordering::SeqCst) {
+                    break;
+                }
+                if self.is_rf_generation_stale(spawn_gen) {
+                    continue;
+                }
             }
 
             let hw_ok =
                 tokio::task::spawn_blocking(move || is_hardware_available(radio_cfg.device_index))
                     .await
                     .unwrap_or(false);
+
+            if self.shutdown_flag.load(Ordering::SeqCst) {
+                break;
+            }
+            if self.is_rf_generation_stale(spawn_gen) {
+                continue;
+            }
 
             if !hw_ok {
                 if !logged_unavailable {
@@ -371,10 +391,20 @@ impl IngestEngine {
                     logged_unavailable = true;
                 }
                 self.mark_offline_and_broadcast();
+                let restart_notified = self.restart_notify.notified();
+                let shutdown_notified = self.shutdown_notify.notified();
+                tokio::pin!(restart_notified);
+                tokio::pin!(shutdown_notified);
+                if self.shutdown_flag.load(Ordering::SeqCst) {
+                    break;
+                }
+                if self.is_rf_generation_stale(spawn_gen) {
+                    continue;
+                }
                 tokio::select! {
                     _ = tokio::time::sleep(RECONNECT_DELAY) => {}
-                    _ = self.restart_notify.notified() => {}
-                    _ = self.shutdown_notify.notified() => break,
+                    _ = &mut restart_notified => {}
+                    _ = &mut shutdown_notified => break,
                 }
                 continue;
             }
@@ -387,6 +417,12 @@ impl IngestEngine {
                     activate_bias_tee(idx, &logger);
                 })
                 .await;
+                if self.shutdown_flag.load(Ordering::SeqCst) {
+                    break;
+                }
+                if self.is_rf_generation_stale(spawn_gen) {
+                    continue;
+                }
             }
 
             self.dongle_logger.info(&format!(
@@ -395,8 +431,22 @@ impl IngestEngine {
             ));
 
             match RtlSdrIqSource::spawn(&radio_cfg, tuner_center_hz).await {
-                Ok(source) => {
-                    if let Err(err) = self.run_iq_cycle(Box::new(source)).await {
+                Ok(mut source) => {
+                    if self.shutdown_flag.load(Ordering::SeqCst) {
+                        source.shutdown().await;
+                        break;
+                    }
+                    if self.is_rf_generation_stale(spawn_gen) {
+                        self.dongle_logger.info(&format!(
+                            "Aborting stale rtl_sdr spawn (gen={spawn_gen}); RF config changed mid-startup"
+                        ));
+                        source.shutdown().await;
+                        continue;
+                    }
+                    if let Err(err) = self
+                        .run_iq_cycle_with_expected_generation(Box::new(source), Some(spawn_gen))
+                        .await
+                    {
                         self.dongle_logger
                             .warn(&format!("rtl_sdr ingest cycle ended with error: {err}"));
                     }
@@ -414,7 +464,7 @@ impl IngestEngine {
 
             let restart_now = {
                 let mut guard = self.shared.lock().expect("ingest shared lock poisoned");
-                std::mem::take(&mut guard.pending_restart)
+                std::mem::take(&mut guard.pending_restart) || guard.rf_generation != spawn_gen
             };
 
             if restart_now {
@@ -431,10 +481,20 @@ impl IngestEngine {
             })
             .await;
 
+            let restart_notified = self.restart_notify.notified();
+            let shutdown_notified = self.shutdown_notify.notified();
+            tokio::pin!(restart_notified);
+            tokio::pin!(shutdown_notified);
+            if self.shutdown_flag.load(Ordering::SeqCst) {
+                break;
+            }
+            if self.is_rf_generation_stale(spawn_gen) {
+                continue;
+            }
             tokio::select! {
                 _ = tokio::time::sleep(RECONNECT_DELAY) => {}
-                _ = self.restart_notify.notified() => {}
-                _ = self.shutdown_notify.notified() => break,
+                _ = &mut restart_notified => {}
+                _ = &mut shutdown_notified => break,
             }
         }
     }
@@ -442,8 +502,61 @@ impl IngestEngine {
     /// Process a single IQ stream until EOF, error, restart, or shutdown.
     ///
     /// Flushes all open transmissions on exit and marks `hardware_connected = false`.
-    pub async fn run_iq_cycle(&self, mut source: Box<dyn IqSource>) -> anyhow::Result<()> {
-        let (
+    pub async fn run_iq_cycle(&self, source: Box<dyn IqSource>) -> anyhow::Result<()> {
+        self.run_iq_cycle_with_expected_generation(source, None)
+            .await
+    }
+
+    /// Process a single IQ stream, aborting immediately before DSP startup if `rf_generation`
+    /// has advanced past `expected_generation` (or a restart is already pending).
+    pub async fn run_iq_cycle_with_expected_generation(
+        &self,
+        mut source: Box<dyn IqSource>,
+        expected_generation: Option<u64>,
+    ) -> anyhow::Result<()> {
+        let setup = {
+            let mut guard = self.shared.lock().expect("ingest shared lock poisoned");
+            let stale = expected_generation
+                .is_some_and(|expected| guard.rf_generation != expected || guard.pending_restart);
+            if stale {
+                None
+            } else {
+                guard.pending_restart = false;
+                let effective_slots = build_effective_slots(&guard.channels, &guard.radio_config);
+                let center = compute_center_from_slots(&effective_slots, &guard.radio_config)
+                    .unwrap_or(guard.radio_config.frequency_hz);
+                let focused_slot = effective_slots
+                    .iter()
+                    .find(|s| s.is_focused)
+                    .or_else(|| effective_slots.first())
+                    .map(|s| s.slot)
+                    .unwrap_or(0);
+                guard.tuner_center_hz = Some(center);
+                guard.focused_slot = focused_slot;
+                guard.status.hardware_connected = true;
+                guard.status.is_running = true;
+                guard.status.is_recording = false;
+                guard.status.last_rssi = -100.0;
+                guard.status.squelch_state = "CLOSED".to_string();
+                guard.status.tuner_center_hz = Some(center);
+                guard.status.focused_slot = focused_slot;
+                guard.status.active_channel_id = guard.active_channel_id;
+                guard.status.active_channel_name = guard.active_channel_name.clone();
+                guard.status.channels = initial_channel_telemetry(&effective_slots);
+
+                Some((
+                    guard.radio_config.clone(),
+                    effective_slots,
+                    guard.system_settings.clone(),
+                    focused_slot,
+                    center,
+                    guard.active_channel_id,
+                    guard.active_channel_name.clone(),
+                ))
+            }
+        };
+
+        let Some((
             radio_config,
             effective_slots,
             settings,
@@ -451,40 +564,10 @@ impl IngestEngine {
             tuner_center_hz,
             active_channel_id,
             active_channel_name,
-        ) = {
-            let mut guard = self.shared.lock().expect("ingest shared lock poisoned");
-            guard.pending_restart = false;
-            let effective_slots = build_effective_slots(&guard.channels, &guard.radio_config);
-            let center = compute_center_from_slots(&effective_slots, &guard.radio_config)
-                .unwrap_or(guard.radio_config.frequency_hz);
-            let focused_slot = effective_slots
-                .iter()
-                .find(|s| s.is_focused)
-                .or_else(|| effective_slots.first())
-                .map(|s| s.slot)
-                .unwrap_or(0);
-            guard.tuner_center_hz = Some(center);
-            guard.focused_slot = focused_slot;
-            guard.status.hardware_connected = true;
-            guard.status.is_running = true;
-            guard.status.is_recording = false;
-            guard.status.last_rssi = -100.0;
-            guard.status.squelch_state = "CLOSED".to_string();
-            guard.status.tuner_center_hz = Some(center);
-            guard.status.focused_slot = focused_slot;
-            guard.status.active_channel_id = guard.active_channel_id;
-            guard.status.active_channel_name = guard.active_channel_name.clone();
-            guard.status.channels = initial_channel_telemetry(&effective_slots);
-
-            (
-                guard.radio_config.clone(),
-                effective_slots,
-                guard.system_settings.clone(),
-                focused_slot,
-                center,
-                guard.active_channel_id,
-                guard.active_channel_name.clone(),
-            )
+        )) = setup
+        else {
+            source.shutdown().await;
+            return Ok(());
         };
 
         let sample_rate = radio_config.sample_rate.max(1);
@@ -530,17 +613,22 @@ impl IngestEngine {
         let mut cycle_err: Option<anyhow::Error> = None;
 
         loop {
-            if self.is_restart_or_shutdown_pending() {
+            let restart_notified = self.restart_notify.notified();
+            let shutdown_notified = self.shutdown_notify.notified();
+            tokio::pin!(restart_notified);
+            tokio::pin!(shutdown_notified);
+
+            if self.is_restart_or_shutdown_pending_for(expected_generation) {
                 break;
             }
 
             tokio::select! {
-                _ = self.restart_notify.notified() => {
-                    if self.is_restart_or_shutdown_pending() {
+                _ = &mut restart_notified => {
+                    if self.is_restart_or_shutdown_pending_for(expected_generation) {
                         break;
                     }
                 }
-                _ = self.shutdown_notify.notified() => {
+                _ = &mut shutdown_notified => {
                     if self.shutdown_flag.load(Ordering::SeqCst) {
                         break;
                     }
@@ -589,12 +677,18 @@ impl IngestEngine {
         }
     }
 
-    fn is_restart_or_shutdown_pending(&self) -> bool {
+    fn is_rf_generation_stale(&self, expected_gen: u64) -> bool {
+        let guard = self.shared.lock().expect("ingest shared lock poisoned");
+        guard.rf_generation != expected_gen
+    }
+
+    fn is_restart_or_shutdown_pending_for(&self, expected_generation: Option<u64>) -> bool {
         if self.shutdown_flag.load(Ordering::SeqCst) {
             return true;
         }
         let guard = self.shared.lock().expect("ingest shared lock poisoned");
         guard.pending_restart
+            || expected_generation.is_some_and(|expected| guard.rf_generation != expected)
     }
 
     fn mark_offline_and_broadcast(&self) {
@@ -702,7 +796,8 @@ impl ReceiverController for IngestEngine {
             guard.status.active_channel_name = active_channel_name.clone();
             guard.status.channels = initial_channel_telemetry(&effective_slots);
 
-            if rf_hw_changed && guard.active_dsp_tx.is_some() {
+            if rf_hw_changed {
+                guard.rf_generation = guard.rf_generation.wrapping_add(1);
                 guard.pending_restart = true;
             }
             (rf_hw_changed, guard.active_dsp_tx.clone())
@@ -874,6 +969,7 @@ impl ReceiverController for IngestEngine {
     async fn restart(&self, reset_usb: bool) -> anyhow::Result<RestartStatus> {
         let device_index = {
             let mut guard = self.shared.lock().expect("ingest shared lock poisoned");
+            guard.rf_generation = guard.rf_generation.wrapping_add(1);
             guard.pending_restart = true;
             if reset_usb {
                 guard.pending_usb_reset = true;

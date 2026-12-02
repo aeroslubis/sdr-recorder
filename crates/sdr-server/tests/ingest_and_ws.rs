@@ -1,6 +1,7 @@
 use std::f64::consts::TAU;
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -439,4 +440,173 @@ async fn test_ws_live_auth_telemetry_audio_and_waterfall_frames() {
     let _ = ingest_task.await;
     let _ = ws_stream.close(None).await;
     server_handle.abort();
+}
+
+struct FlaggingIqSource {
+    read_called: Arc<AtomicBool>,
+    shutdown_called: Arc<AtomicBool>,
+}
+
+#[axum::async_trait]
+impl IqSource for FlaggingIqSource {
+    async fn read_iq(&mut self, _buf: &mut [u8]) -> anyhow::Result<usize> {
+        self.read_called.store(true, Ordering::SeqCst);
+        Ok(0)
+    }
+
+    async fn shutdown(&mut self) {
+        self.shutdown_called.store(true, Ordering::SeqCst);
+    }
+}
+
+struct BlockingAfterChunksIqSource {
+    inner: SyntheticIqSource,
+    exhausted_notify: Arc<tokio::sync::Notify>,
+    release_notify: Arc<tokio::sync::Notify>,
+    shutdown_called: Arc<AtomicBool>,
+}
+
+#[axum::async_trait]
+impl IqSource for BlockingAfterChunksIqSource {
+    async fn read_iq(&mut self, buf: &mut [u8]) -> anyhow::Result<usize> {
+        let n = self.inner.read_iq(buf).await?;
+        if n > 0 {
+            return Ok(n);
+        }
+        self.exhausted_notify.notify_waiters();
+        self.release_notify.notified().await;
+        Ok(0)
+    }
+
+    async fn shutdown(&mut self) {
+        self.shutdown_called.store(true, Ordering::SeqCst);
+        self.release_notify.notify_waiters();
+    }
+}
+
+#[tokio::test]
+async fn test_stale_rf_generation_aborts_iq_cycle_before_dsp() {
+    let (_dir, config, mut radio_cfg, mut slots, settings) = setup_test_env();
+    let engine = Arc::new(IngestEngine::new(
+        config.clone(),
+        radio_cfg.clone(),
+        slots.clone(),
+        settings,
+    ));
+
+    // Simulate supervisor snapshotting generation 0 while probe/spawn runs, then
+    // apply_radio_config advancing RF hardware config to generation 1 before run_iq_cycle starts.
+    radio_cfg.frequency_hz = 435_000_000;
+    slots[0].frequency_hz = 435_000_000;
+    engine
+        .apply_radio_config(radio_cfg, slots)
+        .await
+        .expect("apply_radio_config");
+
+    let read_called = Arc::new(AtomicBool::new(false));
+    let shutdown_called = Arc::new(AtomicBool::new(false));
+    let stale_source = FlaggingIqSource {
+        read_called: Arc::clone(&read_called),
+        shutdown_called: Arc::clone(&shutdown_called),
+    };
+
+    engine
+        .run_iq_cycle_with_expected_generation(Box::new(stale_source), Some(0))
+        .await
+        .expect("stale generation cycle should abort cleanly");
+
+    assert!(
+        !read_called.load(Ordering::SeqCst),
+        "stale IQ source must not be read or fed into DSP"
+    );
+    assert!(
+        shutdown_called.load(Ordering::SeqCst),
+        "stale IQ source must be shut down on abort"
+    );
+
+    let status = engine.status().await;
+    assert!(!status.hardware_connected);
+    assert!(!status.is_running);
+
+    let conn = open_connection(&config.db_path).expect("open_connection");
+    let tx_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM transmissions", [], |r| r.get(0))
+        .expect("count transmissions");
+    assert_eq!(tx_count, 0);
+}
+
+#[tokio::test]
+async fn test_request_shutdown_flushes_open_recording_and_exits_cleanly() {
+    let (_dir, config, radio_cfg, slots, settings) = setup_test_env();
+    let subs: Vec<SubChannelConfig> = slots
+        .iter()
+        .map(|s| SubChannelConfig {
+            name: Some(s.name.clone()),
+            frequency_hz: s.frequency_hz,
+            modulation: s.modulation,
+            squelch_threshold: Some(s.squelch_threshold),
+        })
+        .collect();
+    let tuner_center_hz = compute_tuner_center(&subs, radio_cfg.sample_rate).expect("tuner center");
+
+    let engine = Arc::new(IngestEngine::new(
+        config.clone(),
+        radio_cfg.clone(),
+        slots.clone(),
+        settings,
+    ));
+
+    let exhausted_notify = Arc::new(tokio::sync::Notify::new());
+    let release_notify = Arc::new(tokio::sync::Notify::new());
+    let shutdown_called = Arc::new(AtomicBool::new(false));
+    let source = BlockingAfterChunksIqSource {
+        inner: SyntheticIqSource::new_three_channel_fm(
+            tuner_center_hz,
+            radio_cfg.sample_rate,
+            &[434_650_000, 434_750_000, 434_850_000],
+            400,
+            50,
+            None,
+        ),
+        exhausted_notify: Arc::clone(&exhausted_notify),
+        release_notify: Arc::clone(&release_notify),
+        shutdown_called: Arc::clone(&shutdown_called),
+    };
+
+    let ingest_engine = Arc::clone(&engine);
+    let ingest_task =
+        tokio::spawn(async move { ingest_engine.run_iq_cycle(Box::new(source)).await });
+
+    // Wait until synthetic chunks have been read and the source is blocking on live stream.
+    tokio::time::timeout(Duration::from_secs(3), exhausted_notify.notified())
+        .await
+        .expect("source should finish initial chunks");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    engine.request_shutdown();
+
+    let join_res = tokio::time::timeout(Duration::from_secs(3), ingest_task)
+        .await
+        .expect("request_shutdown should unblock run_iq_cycle promptly")
+        .expect("ingest task join");
+    join_res.expect("run_iq_cycle should exit cleanly on shutdown");
+
+    assert!(
+        shutdown_called.load(Ordering::SeqCst),
+        "IQ source shutdown must be invoked on graceful shutdown"
+    );
+
+    let status = engine.status().await;
+    assert!(!status.hardware_connected);
+    assert!(!status.is_running);
+    assert!(!status.is_recording);
+
+    let conn = open_connection(&config.db_path).expect("open_connection");
+    let tx_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM transmissions", [], |r| r.get(0))
+        .expect("count transmissions");
+    assert_eq!(
+        tx_count, 3,
+        "all 3 active channels should flush to SQLite on request_shutdown"
+    );
 }

@@ -2,6 +2,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use clap::Parser;
 use sdr_core::config::AppConfig;
@@ -74,7 +75,7 @@ async fn main() -> anyhow::Result<()> {
         active_channels,
         system_settings,
     ));
-    let ingest_handle = engine.start();
+    let mut ingest_handle = engine.start();
     let retention_handle = spawn_retention_worker(config.clone());
 
     let state = AppState::new(config, false, Arc::clone(&engine) as _);
@@ -82,10 +83,54 @@ async fn main() -> anyhow::Result<()> {
 
     tracing::info!(%addr, "starting SDR-Recorder NVR v2 server");
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, router).await?;
+    axum::serve(listener, router)
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
 
+    tracing::info!("HTTP server stopped, flushing SDR ingest engine");
     engine.request_shutdown();
-    ingest_handle.abort();
+    match tokio::time::timeout(Duration::from_secs(5), &mut ingest_handle).await {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => {
+            tracing::warn!(error = %err, "ingest task failed during shutdown");
+        }
+        Err(_) => {
+            tracing::warn!("timed out waiting for ingest task shutdown; aborting");
+            ingest_handle.abort();
+            let _ = ingest_handle.await;
+        }
+    }
     retention_handle.abort();
+    let _ = retention_handle.await;
     Ok(())
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        if let Err(err) = tokio::signal::ctrl_c().await {
+            tracing::warn!(error = %err, "failed to install Ctrl+C signal handler");
+            std::future::pending::<()>().await;
+        }
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut sig) => {
+                sig.recv().await;
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "failed to install SIGTERM signal handler");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => tracing::info!("received SIGINT/Ctrl+C, initiating graceful shutdown"),
+        () = terminate => tracing::info!("received SIGTERM, initiating graceful shutdown"),
+    }
 }
