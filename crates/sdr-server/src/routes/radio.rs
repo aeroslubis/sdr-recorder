@@ -717,8 +717,9 @@ async fn configure_dongle(
         .await?;
 
     let persisted = {
-        let conn = state.open_db()?;
-        conn.execute(
+        let mut conn = state.open_db()?;
+        let tx = conn.transaction()?;
+        tx.execute(
             "UPDATE radio_config
              SET device_index = ?1, ppm_offset = ?2, bias_tee = ?3, direct_sampling = ?4,
                  sample_rate = ?5, pre_roll_ms = ?6, hang_time_ms = ?7, rf_gain = ?8,
@@ -736,6 +737,21 @@ async fn configure_dongle(
                 &target_cfg.gain_mode,
             ],
         )?;
+        if payload.pre_roll_ms.is_some() || payload.hang_time_ms.is_some() {
+            tx.execute(
+                "UPDATE system_settings
+                 SET pre_roll_ms = CASE WHEN ?1 THEN ?2 ELSE pre_roll_ms END,
+                     hang_time_ms = CASE WHEN ?3 THEN ?4 ELSE hang_time_ms END
+                 WHERE id = 1",
+                params![
+                    payload.pre_roll_ms.is_some(),
+                    target_cfg.pre_roll_ms,
+                    payload.hang_time_ms.is_some(),
+                    target_cfg.hang_time_ms,
+                ],
+            )?;
+        }
+        tx.commit()?;
         get_radio_config(&conn)?
     };
 
@@ -1053,11 +1069,24 @@ fn build_activation_response(
     radio_cfg: &RadioConfig,
     active_channels: &[ActiveChannelSlot],
 ) -> Value {
+    let focused_channel = active_channels
+        .iter()
+        .find(|c| c.is_focused || c.slot == focused_slot)
+        .or_else(|| active_channels.first());
+    let (eff_freq, eff_mod, eff_squelch) = match focused_channel {
+        Some(ch) => (ch.frequency_hz, ch.modulation, ch.squelch_threshold),
+        None => (
+            radio_cfg.frequency_hz,
+            radio_cfg.modulation,
+            radio_cfg.squelch_threshold,
+        ),
+    };
+
     json!({
         "id": radio_cfg.id,
-        "frequency_hz": radio_cfg.frequency_hz,
-        "modulation": radio_cfg.modulation,
-        "squelch_threshold": radio_cfg.squelch_threshold,
+        "frequency_hz": eff_freq,
+        "modulation": eff_mod,
+        "squelch_threshold": eff_squelch,
         "rf_gain": radio_cfg.rf_gain,
         "gain_mode": radio_cfg.gain_mode,
         "ppm_offset": radio_cfg.ppm_offset,
@@ -1074,4 +1103,58 @@ fn build_activation_response(
         "focused_slot": focused_slot,
         "active_channels": active_channels,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_activation_response;
+    use sdr_core::models::{ActiveChannelSlot, Modulation, RadioConfig};
+
+    #[test]
+    fn build_activation_response_uses_focused_slot_over_slot0_radio_cfg() {
+        let radio_cfg = RadioConfig {
+            frequency_hz: 118_200_000,
+            modulation: Modulation::Am,
+            squelch_threshold: -42.0,
+            ..RadioConfig::default()
+        };
+        let slots = vec![
+            ActiveChannelSlot {
+                slot: 0,
+                preset_id: Some(7),
+                name: "Slot 0".to_string(),
+                frequency_hz: 118_200_000,
+                modulation: Modulation::Am,
+                squelch_threshold: -42.0,
+                is_focused: false,
+            },
+            ActiveChannelSlot {
+                slot: 1,
+                preset_id: Some(7),
+                name: "Slot 1".to_string(),
+                frequency_hz: 121_500_000,
+                modulation: Modulation::Nfm,
+                squelch_threshold: -51.5,
+                is_focused: true,
+            },
+        ];
+
+        let resp = build_activation_response(
+            Some(7),
+            Some("Cluster".to_string()),
+            119_850_000,
+            1,
+            &radio_cfg,
+            &slots,
+        );
+        assert_eq!(resp["frequency_hz"], 121_500_000);
+        assert_eq!(resp["modulation"], "NFM");
+        assert_eq!(resp["squelch_threshold"], -51.5);
+        assert_eq!(resp["focused_slot"], 1);
+
+        let fallback = build_activation_response(None, None, 118_200_000, 0, &radio_cfg, &[]);
+        assert_eq!(fallback["frequency_hz"], 118_200_000);
+        assert_eq!(fallback["modulation"], "AM");
+        assert_eq!(fallback["squelch_threshold"], -42.0);
+    }
 }

@@ -490,3 +490,135 @@ fn test_retention_prunes_empty_date_dirs_only_and_preserves_logs_and_recordings_
         "empty sibling storage_dir/logs directory must be preserved"
     );
 }
+
+#[test]
+fn test_retention_fifo_sorts_mixed_rfc3339_offsets_by_utc_and_handles_utf8_no_panic() {
+    let tmp = TempDir::new().expect("temp dir");
+    let conn = setup_test_db(&tmp, "UTC");
+    let rec_dir = tmp.path().join("recordings").join("2026-12-01");
+    fs::create_dir_all(&rec_dir).expect("create dir");
+
+    // Lexicographically "2026-12-01T15:00:00+00:00" < "2026-12-01T23:00:00+09:00",
+    // but in UTC: 23:00+09:00 == 14:00Z (older) < 15:00+00:00 == 15:00Z (newer).
+    let older_jst_file = rec_dir.join("older_jst.wav");
+    let newer_utc_file = rec_dir.join("newer_utc.wav");
+    let malformed_utf8_file = rec_dir.join("malformed_utf8.wav");
+    fs::write(&older_jst_file, vec![1u8; 1_000]).expect("write older jst");
+    fs::write(&newer_utc_file, vec![2u8; 1_000]).expect("write newer utc");
+    fs::write(&malformed_utf8_file, vec![3u8; 500]).expect("write malformed");
+
+    // Insert newer_utc first so its id is smaller too, proving UTC sort overrides SQLite order.
+    conn.execute(
+        "INSERT INTO transmissions (
+            start_time, end_time, duration_sec, frequency_hz, modulation,
+            peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
+         ) VALUES (
+            '2026-12-01T15:00:00+00:00', '2026-12-01T15:00:02+00:00', 2.0,
+            118200000, 'AM', -30.0, ?1, 1000, 0, NULL
+         )",
+        params![newer_utc_file.to_string_lossy()],
+    )
+    .expect("insert newer utc");
+
+    conn.execute(
+        "INSERT INTO transmissions (
+            start_time, end_time, duration_sec, frequency_hz, modulation,
+            peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
+         ) VALUES (
+            '2026-12-01T23:00:00+09:00', '2026-12-01T23:00:02+09:00', 2.0,
+            118200000, 'AM', -30.0, ?1, 1000, 0, NULL
+         )",
+        params![older_jst_file.to_string_lossy()],
+    )
+    .expect("insert older jst");
+
+    // Malformed multi-byte UTF-8 crossing byte index 19 must not panic.
+    conn.execute(
+        "INSERT INTO transmissions (
+            start_time, end_time, duration_sec, frequency_hz, modulation,
+            peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
+         ) VALUES (
+            '2026-12-02 12:00:😀', '2026-12-02 12:00:02', 2.0,
+            118200000, 'AM', -30.0, ?1, 500, 0, NULL
+         )",
+        params![malformed_utf8_file.to_string_lossy()],
+    )
+    .expect("insert malformed utf8 row");
+
+    // 8_500 / 10_000 = 85% > 80% max -> needs >= 500B freed -> deletes only the oldest UTC file (1_000B -> 75%).
+    let summary = run_retention_purge_with_usage(
+        &conn,
+        tmp.path(),
+        3650,
+        80,
+        Some(DiskUsage {
+            total_bytes: 10_000,
+            used_bytes: 8_500,
+        }),
+    )
+    .expect("run quota purge");
+
+    assert_eq!(summary.deleted_by_quota, 1);
+    assert_eq!(summary.freed_bytes, 1_000);
+    assert!(!older_jst_file.exists(), "older UTC (+09:00) file must be evicted first");
+    assert!(newer_utc_file.exists(), "newer UTC (+00:00) file must remain");
+    assert!(malformed_utf8_file.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_retention_preserves_db_row_and_zero_freed_on_remove_permission_denied() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = TempDir::new().expect("temp dir");
+    let conn = setup_test_db(&tmp, "UTC");
+    let locked_dir = tmp.path().join("recordings").join("2026-10-01");
+    fs::create_dir_all(&locked_dir).expect("create locked dir");
+
+    let locked_file = locked_dir.join("ch_118200000_locked.wav");
+    fs::write(&locked_file, vec![7u8; 1_024]).expect("write locked file");
+
+    let old_start = (Utc::now() - Duration::days(30)).to_rfc3339();
+    let old_end = (Utc::now() - Duration::days(30) + Duration::seconds(1)).to_rfc3339();
+    conn.execute(
+        "INSERT INTO transmissions (
+            start_time, end_time, duration_sec, frequency_hz, modulation,
+            peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
+         ) VALUES (?1, ?2, 1.0, 118200000, 'AM', -30.0, ?3, 1024, 0, NULL)",
+        params![old_start, old_end, locked_file.to_string_lossy()],
+    )
+    .expect("insert locked row");
+
+    // Make directory read-only so fs::remove_file fails with PermissionDenied.
+    let mut perms = fs::metadata(&locked_dir).expect("stat").permissions();
+    perms.set_mode(0o555);
+    fs::set_permissions(&locked_dir, perms).expect("chmod 0555");
+
+    let purge_result = run_retention_purge(&conn, tmp.path(), 14, 90);
+
+    // Always restore permissions before asserting so TempDir cleanup succeeds.
+    let mut restore_perms = fs::metadata(&locked_dir).expect("stat").permissions();
+    restore_perms.set_mode(0o755);
+    fs::set_permissions(&locked_dir, restore_perms).expect("chmod 0755");
+
+    let summary = purge_result.expect("retention purge returns Ok even if unlink fails");
+    assert_eq!(summary.freed_bytes, 0);
+    assert_eq!(summary.total_deleted, 0);
+    assert!(locked_file.exists(), "file remains on disk");
+
+    let row_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM transmissions", [], |r| r.get(0))
+        .expect("count rows");
+    assert_eq!(row_count, 1, "DB row must remain intact when remove_file fails");
+}
+
+#[test]
+fn test_save_transmission_flac_rejects_empty_samples() {
+    let tmp = TempDir::new().expect("temp dir");
+    let conn = setup_test_db(&tmp, "UTC");
+    let start = Utc.with_ymd_and_hms(2026, 12, 2, 18, 0, 0).unwrap();
+    let tx = make_transmission(118_200_000, start, Vec::new());
+    let err = save_transmission(&conn, tmp.path(), &tx, "flac", None)
+        .expect_err("empty FLAC samples must fail cleanly");
+    assert!(err.to_string().contains("empty"));
+}

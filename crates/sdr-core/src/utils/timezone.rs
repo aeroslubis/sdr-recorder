@@ -53,6 +53,21 @@ pub fn resolve_timezone(cfg_tz: &str) -> Tz {
         .unwrap_or_else(|_| detect_host_timezone())
 }
 
+/// Validate a configured timezone string (`"auto"` case-insensitive or a valid IANA [`chrono_tz::Tz`]).
+pub fn validate_timezone(cfg_tz: &str) -> Result<String, String> {
+    let trimmed = cfg_tz.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("auto") {
+        return Ok("auto".to_string());
+    }
+
+    trimmed
+        .parse::<Tz>()
+        .map(|tz| tz.name().to_string())
+        .map_err(|_| {
+            format!("Invalid server_timezone '{trimmed}': must be 'auto' or a valid IANA timezone")
+        })
+}
+
 /// Read `system_settings.server_timezone` (`id = 1`) from SQLite and resolve it.
 pub fn get_server_timezone_from_db(conn: &Connection) -> Tz {
     let configured: Option<String> = conn

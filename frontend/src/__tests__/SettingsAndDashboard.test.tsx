@@ -715,4 +715,104 @@ describe('Task 10: 7-Tab SettingsModal & Single-Screen NVR DashboardLayout', () 
 
     vi.unstubAllGlobals();
   });
+
+  test('test_dashboard_handles_failed_channel_activation_without_unhandled_rejection', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+
+    class MockWs {
+      static OPEN = 1;
+      readyState = 1;
+      binaryType = 'blob';
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: any }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      send = vi.fn();
+      close = vi.fn();
+    }
+    vi.stubGlobal('WebSocket', MockWs as any);
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === '/api/radio/activate-channel/77' && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({ detail: 'Channel span exceeds RTL-SDR sample rate' }),
+          { status: 400 }
+        );
+      }
+      if (url === '/api/radio/presets') {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 77,
+              name: 'Broken Cluster',
+              category: 'Airband',
+              frequency_hz: 118200000,
+              modulation: 'AM',
+              squelch_threshold: -45,
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/api/radio/status')) {
+        return new Response(
+          JSON.stringify({
+            frequency_hz: 118200000,
+            modulation: 'AM',
+            rf_gain: 38.6,
+            ppm_offset: 0,
+            sample_rate: 2048000,
+            hardware_connected: true,
+            channels: [],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/api/system/stats')) {
+        return new Response(
+          JSON.stringify({
+            hardware_connected: true,
+            storage: { used_gb: 10, total_gb: 100 },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/api/recordings')) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    try {
+      render(
+        <ThemeProvider>
+          <UiSettingsProvider>
+            <DashboardLayout />
+          </UiSettingsProvider>
+        </ThemeProvider>
+      );
+
+      const presetBtn = await screen.findByRole('button', { name: /Broken Cluster/i });
+      await act(async () => {
+        fireEvent.click(presetBtn);
+        await Promise.resolve();
+      });
+
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        /Channel span exceeds RTL-SDR sample rate/i
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /dismiss channel error/i }));
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(unhandled).toHaveLength(0);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      vi.unstubAllGlobals();
+    }
+  });
 });

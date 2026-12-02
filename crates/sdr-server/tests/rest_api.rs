@@ -1208,3 +1208,106 @@ async fn test_controller_failure_does_not_commit_sqlite() {
     assert_eq!(before_cfg, after_cfg);
     assert_eq!(before_channels, after_channels);
 }
+
+#[tokio::test]
+async fn test_timezone_validation_timing_mirror_and_focused_activation_response() {
+    let h = TestHarness::new(true);
+    let token = h.login("admin", "12345", false).await;
+
+    // 1. Invalid server_timezone -> 400 Bad Request
+    let (status, _, bytes) = h
+        .request(
+            Method::POST,
+            "/api/system/settings",
+            Some(&token),
+            Some(json!({ "server_timezone": "Mars/Olympus" })),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let err_body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(
+        err_body["detail"]
+            .as_str()
+            .unwrap_or("")
+            .contains("server_timezone"),
+        "expected server_timezone validation error, got {err_body}"
+    );
+
+    // Case-insensitive "AUTO" is accepted and normalized to "auto"
+    let (status, _, bytes) = h
+        .request(
+            Method::POST,
+            "/api/system/settings",
+            Some(&token),
+            Some(json!({ "server_timezone": "AUTO" })),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap()["server_timezone"],
+        "auto"
+    );
+
+    // 2. Updating pre_roll_ms/hang_time_ms via /api/system/settings mirrors to radio_config
+    let (status, _, _) = h
+        .request(
+            Method::POST,
+            "/api/system/settings",
+            Some(&token),
+            Some(json!({ "pre_roll_ms": 850, "hang_time_ms": 1400 })),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    {
+        let conn = open_connection(&h.config.db_path).expect("open db");
+        let cfg = sdr_core::db::get_radio_config(&conn).expect("radio_config");
+        assert_eq!(cfg.pre_roll_ms, 850);
+        assert_eq!(cfg.hang_time_ms, 1400);
+    }
+
+    // 3. Updating pre_roll_ms/hang_time_ms via /api/radio/dongle-config mirrors to system_settings
+    let (status, _, _) = h
+        .request(
+            Method::POST,
+            "/api/radio/dongle-config",
+            Some(&token),
+            Some(json!({ "pre_roll_ms": 620, "hang_time_ms": 950 })),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    {
+        let conn = open_connection(&h.config.db_path).expect("open db");
+        let settings = sdr_core::db::get_system_settings(&conn).expect("system_settings");
+        assert_eq!(settings.pre_roll_ms, 620);
+        assert_eq!(settings.hang_time_ms, 950);
+    }
+
+    // 4. PUT /api/radio/channels with focused_slot = 1 returns slot 1's freq/mod/squelch
+    let (status, _, bytes) = h
+        .request(
+            Method::PUT,
+            "/api/radio/channels",
+            Some(&token),
+            Some(json!({
+                "focused_slot": 1,
+                "channels": [
+                    { "name": "Tower", "frequency_hz": 118_200_000, "modulation": "AM", "squelch_threshold": -40.0 },
+                    { "name": "Approach", "frequency_hz": 119_100_000, "modulation": "NFM", "squelch_threshold": -52.5 }
+                ]
+            })),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let act_resp: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(act_resp["focused_slot"], 1);
+    assert_eq!(act_resp["frequency_hz"], 119_100_000);
+    assert_eq!(act_resp["modulation"], "NFM");
+    assert_eq!(act_resp["squelch_threshold"], -52.5);
+}

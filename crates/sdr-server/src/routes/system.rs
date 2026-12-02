@@ -11,7 +11,7 @@ use chrono::{Offset, Utc};
 use rusqlite::{params, OptionalExtension};
 use sdr_core::db::get_system_settings;
 use sdr_core::models::SystemSettings;
-use sdr_core::utils::timezone::resolve_timezone;
+use sdr_core::utils::timezone::{resolve_timezone, validate_timezone};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -146,6 +146,8 @@ async fn update_settings(
     State(state): State<AppState>,
     Json(payload): Json<SystemSettingsUpdate>,
 ) -> Result<Json<Value>, ApiError> {
+    let mirror_pre_roll = payload.pre_roll_ms.is_some();
+    let mirror_hang_time = payload.hang_time_ms.is_some();
     let updated = {
         let conn = state.open_db()?;
         let current = get_system_settings(&conn).unwrap_or_default();
@@ -158,8 +160,9 @@ async fn update_settings(
         .await?;
 
     {
-        let conn = state.open_db()?;
-        conn.execute(
+        let mut conn = state.open_db()?;
+        let tx = conn.transaction()?;
+        tx.execute(
             "INSERT INTO system_settings (
                 id, retention_days, max_disk_usage_percent, audio_format,
                 min_speech_duration_ms, pre_roll_ms, hang_time_ms,
@@ -210,6 +213,22 @@ async fn update_settings(
                 updated.waterfall_fps,
             ],
         )?;
+        if mirror_pre_roll || mirror_hang_time {
+            tx.execute(
+                "UPDATE radio_config
+                 SET pre_roll_ms = CASE WHEN ?1 THEN ?2 ELSE pre_roll_ms END,
+                     hang_time_ms = CASE WHEN ?3 THEN ?4 ELSE hang_time_ms END,
+                     updated_at = CURRENT_TIMESTAMP
+                 WHERE id = 1",
+                params![
+                    mirror_pre_roll,
+                    updated.pre_roll_ms,
+                    mirror_hang_time,
+                    updated.hang_time_ms,
+                ],
+            )?;
+        }
+        tx.commit()?;
     }
 
     Ok(Json(serialize_settings_without_id(&updated)))
@@ -287,11 +306,10 @@ fn merge_and_validate_settings(
         ));
     }
 
-    let server_timezone = payload
+    let raw_timezone = payload
         .server_timezone
-        .unwrap_or_else(|| current.server_timezone.clone())
-        .trim()
-        .to_string();
+        .unwrap_or_else(|| current.server_timezone.clone());
+    let server_timezone = validate_timezone(&raw_timezone).map_err(ApiError::bad_request)?;
 
     let waterfall_fft_size = payload
         .waterfall_fft_size
@@ -373,11 +391,7 @@ fn merge_and_validate_settings(
         hang_time_ms,
         max_transmission_sec,
         enable_squelch_tail_suppression,
-        server_timezone: if server_timezone.is_empty() {
-            "auto".to_string()
-        } else {
-            server_timezone
-        },
+        server_timezone,
         waterfall_fft_size,
         waterfall_size,
         waterfall_compression,

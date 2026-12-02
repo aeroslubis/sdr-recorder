@@ -518,4 +518,55 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2 NVR)', () => 
       vi.useRealTimers();
     }
   });
+
+  test('ChannelSidebar catches rejected onActivateChannel and displays dismissible error alert', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+
+    try {
+      const onActivateChannel = vi
+        .fn()
+        .mockRejectedValue(new Error('Span exceeds sample rate bandwidth (400)'));
+      const onFocusSlot = vi.fn().mockRejectedValue(new Error('Slot not active (400)'));
+
+      const presets: RadioPreset[] = [
+        {
+          id: 99,
+          name: 'Wide Band Preset',
+          category: 'Ham',
+          frequency_hz: 434650000,
+          modulation: 'NFM',
+          squelch_threshold: -45,
+        },
+      ];
+
+      render(
+        <ChannelSidebar
+          presets={presets}
+          activeChannelId={null}
+          channels={[]}
+          focusedSlot={0}
+          onActivateChannel={onActivateChannel}
+          onFocusSlot={onFocusSlot}
+        />
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /Wide Band Preset/i }));
+        await Promise.resolve();
+      });
+
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveTextContent(/Span exceeds sample rate bandwidth/i);
+
+      fireEvent.click(screen.getByRole('button', { name: /dismiss channel error/i }));
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(unhandled).toHaveLength(0);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
 });

@@ -22,7 +22,7 @@ use sdr_core::dsp::planner::compute_tuner_center;
 use sdr_core::dsp::squelch::SquelchState;
 use sdr_core::models::{ActiveChannelSlot, RadioConfig, SubChannelConfig, SystemSettings};
 use sdr_core::storage::audio_writer::save_transmission;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::sync::{broadcast, mpsc, oneshot, Notify};
 use tokio::task::JoinHandle;
@@ -52,10 +52,11 @@ pub trait IqSource: Send + Sync {
     async fn shutdown(&mut self) {}
 }
 
-/// Real `rtl_sdr` subprocess stdout IQ source with `kill_on_drop`.
+/// Real `rtl_sdr` subprocess stdout IQ source with `kill_on_drop` and stderr logging.
 pub struct RtlSdrIqSource {
     child: Child,
     stdout: ChildStdout,
+    stderr_task: Option<JoinHandle<()>>,
 }
 
 impl RtlSdrIqSource {
@@ -69,7 +70,7 @@ impl RtlSdrIqSource {
         cmd.args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .kill_on_drop(true);
 
         let mut child = cmd.spawn().context("failed to spawn rtl_sdr subprocess")?;
@@ -77,8 +78,31 @@ impl RtlSdrIqSource {
             .stdout
             .take()
             .ok_or_else(|| anyhow::anyhow!("rtl_sdr stdout pipe missing"))?;
+        let stderr_task = child.stderr.take().map(|stderr| {
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(stderr).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() {
+                        tracing::warn!(target: "backend.sdr.dongle", "rtl_sdr stderr: {trimmed}");
+                    }
+                }
+            })
+        });
 
-        Ok(Self { child, stdout })
+        Ok(Self {
+            child,
+            stdout,
+            stderr_task,
+        })
+    }
+}
+
+impl Drop for RtlSdrIqSource {
+    fn drop(&mut self) {
+        if let Some(task) = self.stderr_task.take() {
+            task.abort();
+        }
     }
 }
 
@@ -92,6 +116,14 @@ impl IqSource for RtlSdrIqSource {
     async fn shutdown(&mut self) {
         let _ = self.child.kill().await;
         let _ = self.child.wait().await;
+        if let Some(mut task) = self.stderr_task.take() {
+            if tokio::time::timeout(Duration::from_millis(250), &mut task)
+                .await
+                .is_err()
+            {
+                task.abort();
+            }
+        }
     }
 }
 
@@ -612,25 +644,25 @@ impl IngestEngine {
         let mut pending = Vec::<u8>::with_capacity(chunk_bytes * 2);
         let mut cycle_err: Option<anyhow::Error> = None;
 
-        loop {
+        'iq_loop: loop {
             let restart_notified = self.restart_notify.notified();
             let shutdown_notified = self.shutdown_notify.notified();
             tokio::pin!(restart_notified);
             tokio::pin!(shutdown_notified);
 
             if self.is_restart_or_shutdown_pending_for(expected_generation) {
-                break;
+                break 'iq_loop;
             }
 
             tokio::select! {
                 _ = &mut restart_notified => {
                     if self.is_restart_or_shutdown_pending_for(expected_generation) {
-                        break;
+                        break 'iq_loop;
                     }
                 }
                 _ = &mut shutdown_notified => {
                     if self.shutdown_flag.load(Ordering::SeqCst) {
-                        break;
+                        break 'iq_loop;
                     }
                 }
                 read_res = source.read_iq(&mut read_buf) => {
@@ -641,21 +673,21 @@ impl IngestEngine {
                                 let tail = pending.drain(..even_len).collect();
                                 let _ = dsp_tx.send(DspWork::IqChunk(tail)).await;
                             }
-                            break;
+                            break 'iq_loop;
                         }
                         Ok(n) => {
                             pending.extend_from_slice(&read_buf[..n]);
                             while pending.len() >= chunk_bytes {
                                 let block: Vec<u8> = pending.drain(..chunk_bytes).collect();
                                 if dsp_tx.send(DspWork::IqChunk(block)).await.is_err() {
-                                    break;
+                                    break 'iq_loop;
                                 }
                             }
                         }
                         Err(err) => {
                             self.dongle_logger.warn(&format!("IQ read error: {err}"));
                             cycle_err = Some(err);
-                            break;
+                            break 'iq_loop;
                         }
                     }
                 }

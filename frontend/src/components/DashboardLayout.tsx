@@ -44,6 +44,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
   const focusedSlotRef = useRef<number>(0);
   const [channels, setChannels] = useState<ChannelTelemetry[]>([]);
   const [presets, setPresets] = useState<RadioPreset[]>([]);
+  const [channelError, setChannelError] = useState<string | null>(null);
 
   const [rfGain, setRfGain] = useState<number>(38.6);
   const [ppmOffset, setPpmOffset] = useState<number>(0);
@@ -532,26 +533,36 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
 
   // ChannelSidebar Handlers
   const handleActivateChannel = async (presetId: string | number) => {
-    const res = await authFetch(`/api/radio/activate-channel/${presetId}`, {
-      method: 'POST',
-    });
-    if (!res.ok) {
-      throw new Error(await parseApiError(res, 'Failed to activate channel'));
-    }
-    const data = await res.json();
-    setActiveChannelId(data.active_channel_id !== undefined ? data.active_channel_id : presetId);
-    if (data.active_channel_name !== undefined) setActiveChannelName(data.active_channel_name);
-    if (data.tuner_center_hz) setTunerCenterHz(data.tuner_center_hz);
-    if (typeof data.focused_slot === 'number') {
-      setFocusedSlot(data.focused_slot);
-      focusedSlotRef.current = data.focused_slot;
-    }
-    if (Array.isArray(data.channels)) {
-      setChannels(data.channels);
+    setChannelError(null);
+    try {
+      const res = await authFetch(`/api/radio/activate-channel/${presetId}`, {
+        method: 'POST',
+      });
+      if (!res.ok) {
+        setChannelError(await parseApiError(res, 'Failed to activate channel'));
+        return;
+      }
+      const data = await res.json();
+      setActiveChannelId(data.active_channel_id !== undefined ? data.active_channel_id : presetId);
+      if (data.active_channel_name !== undefined) setActiveChannelName(data.active_channel_name);
+      if (data.tuner_center_hz) setTunerCenterHz(data.tuner_center_hz);
+      if (typeof data.focused_slot === 'number') {
+        setFocusedSlot(data.focused_slot);
+        focusedSlotRef.current = data.focused_slot;
+      }
+      if (Array.isArray(data.channels)) {
+        setChannels(data.channels);
+      }
+    } catch (err: unknown) {
+      setChannelError(
+        err instanceof Error && err.message ? err.message : 'Failed to activate channel'
+      );
     }
   };
 
   const handleFocusSlot = async (slot: number) => {
+    const prevSlot = focusedSlotRef.current;
+    setChannelError(null);
     setFocusedSlot(slot);
     focusedSlotRef.current = slot;
     try {
@@ -566,8 +577,18 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
           setFocusedSlot(data.focused_slot);
           focusedSlotRef.current = data.focused_slot;
         }
+      } else {
+        setFocusedSlot(prevSlot);
+        focusedSlotRef.current = prevSlot;
+        setChannelError(await parseApiError(res, 'Failed to focus sub-channel'));
       }
-    } catch {}
+    } catch (err: unknown) {
+      setFocusedSlot(prevSlot);
+      focusedSlotRef.current = prevSlot;
+      setChannelError(
+        err instanceof Error && err.message ? err.message : 'Failed to focus sub-channel'
+      );
+    }
   };
 
   const handleSquelchChange = async (slot: number, thresholdDbfs: number) => {
@@ -965,6 +986,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
             channels={channels}
             focusedSlot={focusedSlot}
             liveUnsquelched={liveUnsquelched}
+            channelError={channelError}
+            onDismissChannelError={() => setChannelError(null)}
             onActivateChannel={handleActivateChannel}
             onFocusSlot={handleFocusSlot}
             onSquelchChange={handleSquelchChange}

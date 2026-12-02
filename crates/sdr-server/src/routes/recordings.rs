@@ -633,10 +633,27 @@ fn parse_db_datetime_utc(raw: &str) -> Option<DateTime<Utc>> {
             return Some(dt.with_timezone(&Utc));
         }
     }
-    if trimmed.len() >= 19 {
-        if let Ok(ndt) = NaiveDateTime::parse_from_str(&trimmed[..19], "%Y-%m-%d %H:%M:%S") {
+    if let Some(prefix) = trimmed.get(..19) {
+        if let Ok(ndt) = NaiveDateTime::parse_from_str(prefix, "%Y-%m-%d %H:%M:%S") {
             return Some(DateTime::<Utc>::from_naive_utc_and_offset(ndt, Utc));
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_db_datetime_utc;
+
+    #[test]
+    fn parse_db_datetime_utc_handles_non_ascii_malformed_input_without_panicking() {
+        let malformed = "2026-12-02 12:00:😀";
+        assert!(malformed.len() >= 19);
+        assert!(!malformed.is_char_boundary(19));
+        assert!(parse_db_datetime_utc(malformed).is_none());
+
+        let valid = "2026-12-02 12:00:05.123";
+        let parsed = parse_db_datetime_utc(valid).expect("valid sqlite datetime");
+        assert_eq!(parsed.to_rfc3339(), "2026-12-02T12:00:05+00:00");
+    }
 }

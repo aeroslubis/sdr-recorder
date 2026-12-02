@@ -1,6 +1,7 @@
 //! Star-protected age retention and FIFO disk-quota eviction engine.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -81,10 +82,13 @@ pub fn run_retention_purge_with_usage(
     let unstarred = query_unstarred_candidates(conn, false)?;
     for row in unstarred {
         if parse_db_timestamp(&row.start_time) < cutoff {
+            let before_changes = conn.total_changes();
             let freed = delete_transmission_and_file(conn, storage_dir, &row)?;
-            summary.deleted_by_age += 1;
-            summary.total_deleted += 1;
-            summary.freed_bytes += freed;
+            if conn.total_changes() > before_changes {
+                summary.deleted_by_age += 1;
+                summary.total_deleted += 1;
+                summary.freed_bytes += freed;
+            }
         }
     }
 
@@ -95,19 +99,26 @@ pub fn run_retention_purge_with_usage(
         let mut current_percent = usage.used_percent();
 
         if current_percent > max_percent {
-            let fifo_candidates = query_unstarred_candidates(conn, true)?;
+            let mut fifo_candidates = query_unstarred_candidates(conn, true)?;
+            fifo_candidates.sort_by_cached_key(|r| (parse_db_timestamp(&r.start_time), r.id));
             let mut quota_freed = 0u64;
+            let mut deleted_since_df = 0usize;
 
             for row in fifo_candidates {
                 if current_percent <= max_percent {
                     break;
                 }
 
+                let before_changes = conn.total_changes();
                 let freed = delete_transmission_and_file(conn, storage_dir, &row)?;
+                if conn.total_changes() == before_changes {
+                    continue;
+                }
                 summary.deleted_by_quota += 1;
                 summary.total_deleted += 1;
                 summary.freed_bytes += freed;
                 quota_freed += freed;
+                deleted_since_df += 1;
 
                 let simulated_used = usage.used_bytes.saturating_sub(quota_freed);
                 let calc_percent = DiskUsage {
@@ -118,11 +129,14 @@ pub fn run_retention_purge_with_usage(
 
                 current_percent = if disk_usage_override.is_some() {
                     calc_percent
-                } else {
+                } else if calc_percent <= max_percent || deleted_since_df >= 32 {
+                    deleted_since_df = 0;
                     match query_filesystem_usage(storage_dir) {
                         Some(actual) => actual.used_percent().min(calc_percent),
                         None => break,
                     }
+                } else {
+                    calc_percent
                 };
             }
         }
@@ -181,15 +195,19 @@ fn delete_transmission_and_file(
     let resolved = resolve_recording_path(storage_dir, &row.file_path);
     let mut freed = row.file_size_bytes;
 
-    if resolved.exists() {
-        if let Ok(meta) = fs::metadata(&resolved) {
-            freed = meta.len();
-        }
-        if let Err(err) = fs::remove_file(&resolved) {
+    if let Ok(meta) = fs::metadata(&resolved) {
+        freed = meta.len();
+    }
+
+    match fs::remove_file(&resolved) {
+        Ok(()) => {}
+        Err(err) if err.kind() == ErrorKind::NotFound => {}
+        Err(err) => {
             eprintln!(
                 "WARN: Failed to delete audio file {}: {err}",
                 resolved.display()
             );
+            return Ok(0);
         }
     }
 
@@ -224,8 +242,8 @@ fn parse_db_timestamp(raw: &str) -> DateTime<Utc> {
         }
     }
 
-    if trimmed.len() >= 19 {
-        if let Ok(ndt) = NaiveDateTime::parse_from_str(&trimmed[..19], "%Y-%m-%d %H:%M:%S") {
+    if let Some(prefix) = trimmed.get(..19) {
+        if let Ok(ndt) = NaiveDateTime::parse_from_str(prefix, "%Y-%m-%d %H:%M:%S") {
             return DateTime::<Utc>::from_naive_utc_and_offset(ndt, Utc);
         }
     }
@@ -274,5 +292,23 @@ fn cleanup_empty_dirs(root: &Path, dir: &Path) {
         if is_empty {
             let _ = fs::remove_dir(dir);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_db_timestamp_handles_multibyte_utf8_without_panicking() {
+        // Byte 19 falls inside the 4-byte emoji at index 17..21.
+        let malformed = "2026-12-02 12:00:😀";
+        assert!(malformed.len() >= 19);
+        assert!(!malformed.is_char_boundary(19));
+
+        let before = Utc::now() - Duration::seconds(5);
+        let parsed = parse_db_timestamp(malformed);
+        let after = Utc::now() + Duration::seconds(5);
+        assert!(parsed >= before && parsed <= after);
     }
 }

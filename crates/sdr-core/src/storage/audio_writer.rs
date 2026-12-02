@@ -231,6 +231,10 @@ fn write_wav(path: &Path, sample_rate: u32, samples: &[i16]) -> anyhow::Result<(
 }
 
 fn write_flac(path: &Path, sample_rate: u32, samples: &[i16]) -> anyhow::Result<()> {
+    if samples.is_empty() {
+        anyhow::bail!("cannot encode empty audio sample slice to FLAC");
+    }
+
     let config = FlacEncoderConfig::default()
         .into_verified()
         .map_err(|(_, err)| anyhow::anyhow!("invalid FLAC encoder configuration: {err:?}"))?;
@@ -285,4 +289,18 @@ fn try_ffmpeg_convert(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_flac_rejects_empty_sample_slice() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("empty.flac");
+        let err = write_flac(&path, 24_000, &[]).expect_err("empty sample slice must fail");
+        assert!(err.to_string().contains("empty"));
+        assert!(!path.exists());
+    }
 }

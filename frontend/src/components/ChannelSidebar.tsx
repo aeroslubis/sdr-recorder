@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   Radio,
   Search,
   Sparkles,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { SMeterBar } from './SMeterBar';
 import type { ChannelTelemetry, PresetChannel, RadioPreset } from '../types/sdr';
@@ -16,10 +18,12 @@ export interface ChannelSidebarProps {
   channels?: ChannelTelemetry[];
   focusedSlot?: number;
   liveUnsquelched?: boolean;
-  onActivateChannel?: (presetId: string | number) => void;
-  onFocusSlot: (slot: number) => void;
-  onSquelchChange?: (slot: number, thresholdDbfs: number) => void;
-  onAutoSquelch?: (slot: number) => void;
+  channelError?: string | null;
+  onDismissChannelError?: () => void;
+  onActivateChannel?: (presetId: string | number) => void | Promise<void>;
+  onFocusSlot: (slot: number) => void | Promise<void>;
+  onSquelchChange?: (slot: number, thresholdDbfs: number) => void | Promise<void>;
+  onAutoSquelch?: (slot: number) => void | Promise<void>;
   onToggleUnsquelched?: () => void;
   className?: string;
 }
@@ -63,6 +67,8 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
   channels = [],
   focusedSlot = 0,
   liveUnsquelched = false,
+  channelError = null,
+  onDismissChannelError,
   onActivateChannel,
   onFocusSlot,
   onSquelchChange,
@@ -71,6 +77,38 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
   className = '',
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [localError, setLocalError] = useState<string | null>(null);
+  const visibleError = channelError || localError;
+
+  const dismissError = () => {
+    setLocalError(null);
+    onDismissChannelError?.();
+  };
+
+  const handleActivatePreset = async (presetId: string | number) => {
+    if (!onActivateChannel) return;
+    setLocalError(null);
+    onDismissChannelError?.();
+    try {
+      await Promise.resolve(onActivateChannel(presetId));
+    } catch (err: unknown) {
+      setLocalError(
+        err instanceof Error && err.message ? err.message : 'Failed to activate channel'
+      );
+    }
+  };
+
+  const handleSlotFocus = async (slot: number) => {
+    setLocalError(null);
+    onDismissChannelError?.();
+    try {
+      await Promise.resolve(onFocusSlot(slot));
+    } catch (err: unknown) {
+      setLocalError(
+        err instanceof Error && err.message ? err.message : 'Failed to focus sub-channel'
+      );
+    }
+  };
 
   const filteredGroups = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -150,7 +188,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                 <button
                   key={ch.slot}
                   type="button"
-                  onClick={() => onFocusSlot(ch.slot)}
+                  onClick={() => void handleSlotFocus(ch.slot)}
                   aria-pressed={isFocused}
                   className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-inputs border text-left transition-colors cursor-pointer ${
                     isFocused
@@ -203,13 +241,17 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
             rfRssiDbfs={focusedChannel.rf_rssi_dbfs}
             squelchThreshold={focusedChannel.squelch_threshold}
             squelchOpen={focusedChannel.squelch_open}
-            onSquelchChange={(val) => onSquelchChange?.(focusedChannel.slot, val)}
+            onSquelchChange={(val) => {
+              void Promise.resolve(onSquelchChange?.(focusedChannel.slot, val)).catch(() => {});
+            }}
           />
 
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={() => onAutoSquelch?.(focusedChannel.slot)}
+              onClick={() => {
+                void Promise.resolve(onAutoSquelch?.(focusedChannel.slot)).catch(() => {});
+              }}
               aria-label="Auto-Squelch"
               className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-buttons bg-nvr-elevated border border-nvr-border hover:border-nvr-accent text-[11px] font-mono text-nvr-text transition-colors cursor-pointer"
             >
@@ -241,6 +283,25 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
 
       {/* 3. Channel Directory Search & Grouped Presets */}
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+        {visibleError && (
+          <div
+            role="alert"
+            className="mx-3 mt-2.5 flex items-start justify-between gap-2 px-2.5 py-2 rounded-inputs border border-nvr-rec/50 bg-nvr-rec/10 text-nvr-rec text-[11px]"
+          >
+            <div className="flex items-start gap-1.5 min-w-0">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span className="break-words">{visibleError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={dismissError}
+              aria-label="Dismiss channel error"
+              className="shrink-0 p-0.5 rounded hover:bg-nvr-rec/20 text-nvr-rec cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        )}
         <div className="p-3 pb-2 space-y-2">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-nvr-muted">
             Channel Directory
@@ -281,7 +342,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                       <button
                         key={String(preset.id)}
                         type="button"
-                        onClick={() => onActivateChannel?.(preset.id)}
+                        onClick={() => void handleActivatePreset(preset.id)}
                         className={`w-full text-left p-2.5 rounded-inputs border transition-colors cursor-pointer ${
                           isActive
                             ? 'bg-nvr-surface border-nvr-accent text-nvr-text'
