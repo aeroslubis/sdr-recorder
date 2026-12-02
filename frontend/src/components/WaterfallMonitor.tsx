@@ -15,6 +15,7 @@ import {
   decodeWaterfallFrame,
   getColormapLut,
 } from '../utils/colormaps';
+import { formatFreqMHz } from '../utils/frequency';
 
 export interface WaterfallMonitorProps {
   frame?: DecodedWaterfallFrame | null;
@@ -38,10 +39,6 @@ function getModulationHalfBandwidthHz(modulation: string): number {
   if (mod === 'AM') return 5_000;
   if (mod === 'USB' || mod === 'LSB') return 2_800;
   return 6_250; // NFM default
-}
-
-function formatMHz(hz: number, decimals = 3): string {
-  return (hz / 1_000_000).toFixed(decimals);
 }
 
 /**
@@ -82,7 +79,16 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
   const historyRef = useRef<DecodedWaterfallFrame[]>([]);
   const autoRangeDbRef = useRef<{ min: number; max: number }>({ min: -105, max: -15 });
   const dragStartRef = useRef<{ clientX: number; startPanRatio: number } | null>(null);
+  const imageDataCacheRef = useRef<{
+    canvas: HTMLCanvasElement;
+    width: number;
+    height: number;
+    imageData: ImageData;
+  } | null>(null);
+
   const lastDrawTimestampRef = useRef<number>(0);
+  const hasDrawnRef = useRef<boolean>(false);
+  const pendingTimerRef = useRef<number | null>(null);
 
   const activeDecodedFrame = useMemo<DecodedWaterfallFrame | null>(() => {
     if (frame) return frame;
@@ -184,7 +190,19 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
       const viewMin = autoRange ? autoRangeDbRef.current.min : minDb;
       const viewMax = autoRange ? Math.max(viewMin + 10, autoRangeDbRef.current.max) : maxDb;
       const rowsToDraw = Math.min(history.length, wfHeight);
-      const imgData = ctx.createImageData(width, rowsToDraw);
+
+      let cached = imageDataCacheRef.current;
+      if (
+        !cached ||
+        cached.canvas !== canvas ||
+        cached.width !== width ||
+        cached.height !== rowsToDraw
+      ) {
+        const imageData = ctx.createImageData(width, rowsToDraw);
+        cached = { canvas, width, height: rowsToDraw, imageData };
+        imageDataCacheRef.current = cached;
+      }
+      const imgData = cached.imageData;
       const pixels = imgData.data;
 
       for (let row = 0; row < rowsToDraw; row++) {
@@ -195,7 +213,8 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
 
         const rowOffset = row * width * 4;
         for (let x = 0; x < width; x++) {
-          const normRatio = visStartRatio + (x / Math.max(1, width - 1)) * (visEndRatio - visStartRatio);
+          const normRatio =
+            visStartRatio + (x / Math.max(1, width - 1)) * (visEndRatio - visStartRatio);
           const binIdx = Math.max(0, Math.min(binCount - 1, Math.floor(normRatio * (binCount - 1))));
           const lutIdx = applyWaterfallDisplayTransform(
             bins[binIdx],
@@ -246,7 +265,7 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
       ctx.fillStyle = mutedCol;
       ctx.textAlign = i === 0 ? 'left' : i === tickCount ? 'right' : 'center';
       const labelX = i === 0 ? 4 : i === tickCount ? width - 4 : x;
-      ctx.fillText(`${formatMHz(tickHz, 3)}`, labelX, 4);
+      ctx.fillText(formatFreqMHz(tickHz, 3), labelX, 4);
     }
 
     // Sub-channel CH1..CH3 passband brackets across ruler + faint vertical guide
@@ -320,21 +339,49 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
     focusedSlot,
   ]);
 
-  // Redraw immediately on frame/settings/theme/pan/zoom changes, gated by FPS if rapid
+  const latestDrawRef = useRef(drawWaterfall);
+  latestDrawRef.current = drawWaterfall;
+
+  const minIntervalMs = 1000 / Math.max(1, fps);
+
+  // Clear pending timer only on unmount or FPS interval change (prevents rapid-stream starvation)
+  useEffect(() => {
+    return () => {
+      if (pendingTimerRef.current !== null) {
+        window.clearTimeout(pendingTimerRef.current);
+        pendingTimerRef.current = null;
+      }
+    };
+  }, [minIntervalMs]);
+
+  // Draw immediately when elapsed >= minIntervalMs, or coalesce onto a single trailing timer
   useEffect(() => {
     const now = performance.now();
-    const minIntervalMs = 1000 / Math.max(1, fps);
-    if (now - lastDrawTimestampRef.current >= minIntervalMs || lastDrawTimestampRef.current === 0) {
+    const elapsed = hasDrawnRef.current
+      ? now - lastDrawTimestampRef.current
+      : minIntervalMs;
+
+    if (elapsed >= minIntervalMs) {
+      if (pendingTimerRef.current !== null) {
+        window.clearTimeout(pendingTimerRef.current);
+        pendingTimerRef.current = null;
+      }
+      hasDrawnRef.current = true;
       lastDrawTimestampRef.current = now;
-      drawWaterfall();
+      latestDrawRef.current();
       return;
     }
-    const timer = window.setTimeout(() => {
-      lastDrawTimestampRef.current = performance.now();
-      drawWaterfall();
-    }, minIntervalMs);
-    return () => window.clearTimeout(timer);
-  }, [drawWaterfall, fps, activeDecodedFrame]);
+
+    if (pendingTimerRef.current === null) {
+      const delay = Math.max(0, minIntervalMs - elapsed);
+      pendingTimerRef.current = window.setTimeout(() => {
+        pendingTimerRef.current = null;
+        hasDrawnRef.current = true;
+        lastDrawTimestampRef.current = performance.now();
+        latestDrawRef.current();
+      }, delay);
+    }
+  }, [drawWaterfall, activeDecodedFrame, minIntervalMs]);
 
   // Keep canvas resolution synced to container width/height on resize
   useEffect(() => {
@@ -349,13 +396,13 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
         if (canvas.width !== w || canvas.height !== h) {
           canvas.width = w;
           canvas.height = h;
-          drawWaterfall();
+          latestDrawRef.current();
         }
       }
     });
     observer.observe(container);
     return () => observer.disconnect();
-  }, [drawWaterfall]);
+  }, []);
 
   const computeFreqAtClientX = useCallback(
     (clientX: number): number | null => {
@@ -451,7 +498,7 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
 
           {/* Center / Span Info Pill */}
           <div className="px-2 py-0.5 rounded-pill bg-nvr-surface border border-nvr-border font-mono text-[11px] text-nvr-muted">
-            CF {formatMHz(effectiveCenterHz, 3)} MHz · Span {formatMHz(effectiveSampleRate, 3)} MHz
+            CF {formatFreqMHz(effectiveCenterHz, 3)} MHz · Span {formatFreqMHz(effectiveSampleRate, 3)} MHz
           </div>
 
           {/* Visual Zoom / Pan State Pill */}
@@ -464,7 +511,7 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
 
           {cursorFreqHz !== null && (
             <div className="hidden xl:block px-2 py-0.5 rounded-pill bg-nvr-surface border border-nvr-border font-mono text-[11px] text-nvr-text">
-              Cursor {formatMHz(cursorFreqHz, 4)} MHz
+              Cursor {formatFreqMHz(cursorFreqHz, 4)} MHz
             </div>
           )}
         </div>
@@ -514,9 +561,12 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
               max={maxDb - 5}
               step={5}
               disabled={autoRange}
-              onChange={(e) =>
-                updateSettings({ waterfallMinDb: Number(e.target.value) || -105 })
-              }
+              onChange={(e) => {
+                const parsed = Number(e.target.value);
+                if (e.target.value !== '' && Number.isFinite(parsed)) {
+                  updateSettings({ waterfallMinDb: parsed });
+                }
+              }}
               className="w-12 bg-nvr-surface border border-nvr-border rounded-inputs px-1 py-0.5 text-[11px] text-nvr-text disabled:opacity-50 outline-none"
               title="Min dB floor"
             />
@@ -529,9 +579,12 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
               max={0}
               step={5}
               disabled={autoRange}
-              onChange={(e) =>
-                updateSettings({ waterfallMaxDb: Number(e.target.value) || -15 })
-              }
+              onChange={(e) => {
+                const parsed = Number(e.target.value);
+                if (e.target.value !== '' && Number.isFinite(parsed)) {
+                  updateSettings({ waterfallMaxDb: parsed });
+                }
+              }}
               className="w-12 bg-nvr-surface border border-nvr-border rounded-inputs px-1 py-0.5 text-[11px] text-nvr-text disabled:opacity-50 outline-none"
               title="Max dB ceiling"
             />

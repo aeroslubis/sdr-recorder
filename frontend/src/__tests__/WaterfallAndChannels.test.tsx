@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { vi } from 'vitest';
 import { ThemeProvider } from '../context/ThemeContext';
 import { UiSettingsProvider } from '../context/UiSettingsContext';
@@ -365,5 +365,157 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2 NVR)', () => 
     expect(screen.getByText(/-34\.5 dBFS/i)).toBeInTheDocument();
     expect(screen.getByText(/-61\.2 dBFS/i)).toBeInTheDocument();
     expect(screen.getByText(/-45\.0 dBFS/i)).toBeInTheDocument();
+  });
+
+  test('ChannelSidebar supports Rust /api/radio/presets schema (numeric id, category, frequencies)', () => {
+    const onActivateChannel = vi.fn();
+    const onFocusSlot = vi.fn();
+
+    const rustPresets: RadioPreset[] = [
+      {
+        id: 42,
+        name: 'Tokyo Approach Cluster',
+        category: 'Airband',
+        frequency_hz: 119100000,
+        modulation: 'AM',
+        squelch_threshold: null,
+        frequencies: [
+          { name: 'App North', frequency_hz: 119100000, modulation: 'AM', squelch_threshold: -42 },
+          { name: 'App South', frequency_hz: 120200000, modulation: 'AM', squelch_threshold: -44 },
+        ],
+      },
+    ];
+
+    render(
+      <ChannelSidebar
+        presets={rustPresets}
+        activeChannelId={42}
+        channels={[]}
+        focusedSlot={0}
+        onActivateChannel={onActivateChannel}
+        onFocusSlot={onFocusSlot}
+      />
+    );
+
+    expect(screen.getByText('AIRBAND')).toBeInTheDocument();
+    expect(screen.getByText('ACTIVE')).toBeInTheDocument();
+    expect(screen.getByText(/119\.100 AM/i)).toBeInTheDocument();
+    expect(screen.getByText(/120\.200 AM/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Tokyo Approach Cluster/i }));
+    expect(onActivateChannel).toHaveBeenCalledWith(42);
+  });
+
+  test('WaterfallMonitor preserves Max dB = 0 and redraws throttled rapid frames without starvation', () => {
+    vi.useFakeTimers();
+    try {
+      const makeFrame = (fill: number) =>
+        decodeWaterfallFrame(
+          encode0x02Frame({
+            centerFreqHz: 145000000,
+            sampleRate: 2048000,
+            minDb: -110.0,
+            maxDb: -10.0,
+            bins: new Uint8Array([fill, fill, fill, fill]),
+            compressed: false,
+          })
+        );
+
+      const putImageDataSpy = vi.fn();
+      const origGetContext = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, contextId: string) {
+        const ctx = origGetContext.call(this, contextId as any) as any;
+        if (ctx && contextId === '2d') {
+          ctx.putImageData = putImageDataSpy;
+        }
+        return ctx;
+      } as any;
+
+      try {
+        const { rerender } = render(
+          <ThemeProvider>
+            <UiSettingsProvider>
+              <WaterfallMonitor
+                frame={makeFrame(20)}
+                tunerCenterHz={145000000}
+                sampleRate={2048000}
+                hardwareConnected={true}
+              />
+            </UiSettingsProvider>
+          </ThemeProvider>
+        );
+
+        // Disable Auto Range and set Max dB = 0 (must not fall back to -15)
+        fireEvent.click(screen.getByRole('button', { name: /auto range/i }));
+        const maxDbInput = screen.getByLabelText(/maximum dB/i) as HTMLInputElement;
+        fireEvent.change(maxDbInput, { target: { value: '0' } });
+        expect(maxDbInput.value).toBe('0');
+
+        // Set FPS = 10 (100ms throttle window)
+        const fpsSelect = screen.getByLabelText(/waterfall fps/i) as HTMLSelectElement;
+        fireEvent.change(fpsSelect, { target: { value: '10' } });
+
+        const drawsBeforeBurst = putImageDataSpy.mock.calls.length;
+
+        // Push rapid frames at 20ms intervals (50 Hz > 10 FPS limit)
+        act(() => {
+          vi.advanceTimersByTime(20);
+        });
+        rerender(
+          <ThemeProvider>
+            <UiSettingsProvider>
+              <WaterfallMonitor
+                frame={makeFrame(80)}
+                tunerCenterHz={145000000}
+                sampleRate={2048000}
+                hardwareConnected={true}
+              />
+            </UiSettingsProvider>
+          </ThemeProvider>
+        );
+
+        act(() => {
+          vi.advanceTimersByTime(20);
+        });
+        rerender(
+          <ThemeProvider>
+            <UiSettingsProvider>
+              <WaterfallMonitor
+                frame={makeFrame(120)}
+                tunerCenterHz={145000000}
+                sampleRate={2048000}
+                hardwareConnected={true}
+              />
+            </UiSettingsProvider>
+          </ThemeProvider>
+        );
+
+        act(() => {
+          vi.advanceTimersByTime(20);
+        });
+        rerender(
+          <ThemeProvider>
+            <UiSettingsProvider>
+              <WaterfallMonitor
+                frame={makeFrame(200)}
+                tunerCenterHz={145000000}
+                sampleRate={2048000}
+                hardwareConnected={true}
+              />
+            </UiSettingsProvider>
+          </ThemeProvider>
+        );
+
+        // Advance past the 100ms FPS window -> trailing timer must fire and redraw
+        act(() => {
+          vi.advanceTimersByTime(60);
+        });
+        expect(putImageDataSpy.mock.calls.length).toBeGreaterThan(drawsBeforeBurst);
+      } finally {
+        HTMLCanvasElement.prototype.getContext = origGetContext;
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

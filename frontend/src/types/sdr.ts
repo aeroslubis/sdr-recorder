@@ -37,20 +37,24 @@ export interface TelemetryPayload {
 
 export interface PresetChannel {
   slot?: number;
+  name?: string | null;
   frequency_hz: number;
   modulation: string;
-  squelch_threshold: number;
+  squelch_threshold?: number | null;
 }
 
 export interface RadioPreset {
-  id: string;
+  id: string | number;
   name: string;
+  category?: string;
   group_name?: string;
   group?: string;
+  frequencies?: PresetChannel[];
   channels?: PresetChannel[];
   frequency_hz: number;
   modulation: string;
-  squelch_threshold: number;
+  squelch_threshold?: number | null;
   description?: string;
+  created_at?: string | null;
   sort_order?: number;
 }

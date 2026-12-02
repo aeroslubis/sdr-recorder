@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { SMeterBar } from './SMeterBar';
 import type { ChannelTelemetry, PresetChannel, RadioPreset } from '../types/sdr';
+import { formatFreqMHz } from '../utils/frequency';
 
 export interface ChannelSidebarProps {
   presets: RadioPreset[];
@@ -15,7 +16,7 @@ export interface ChannelSidebarProps {
   channels?: ChannelTelemetry[];
   focusedSlot?: number;
   liveUnsquelched?: boolean;
-  onActivateChannel: (channelId: string) => void;
+  onActivateChannel?: (presetId: string | number) => void;
   onFocusSlot: (slot: number) => void;
   onSquelchChange?: (slot: number, thresholdDbfs: number) => void;
   onAutoSquelch?: (slot: number) => void;
@@ -24,8 +25,14 @@ export interface ChannelSidebarProps {
 }
 
 function getPresetSubChannels(preset: RadioPreset): PresetChannel[] {
-  if (preset.channels && preset.channels.length > 0) {
-    return preset.channels.slice(0, 3);
+  const list =
+    preset.channels && preset.channels.length > 0
+      ? preset.channels
+      : preset.frequencies && preset.frequencies.length > 0
+      ? preset.frequencies
+      : null;
+  if (list) {
+    return list.slice(0, 3);
   }
   return [
     {
@@ -37,8 +44,13 @@ function getPresetSubChannels(preset: RadioPreset): PresetChannel[] {
   ];
 }
 
-function formatFreqMHz(hz: number): string {
-  return (hz / 1_000_000).toFixed(3);
+function getPresetGroupLabel(preset: RadioPreset): string {
+  const raw =
+    preset.category?.trim() ||
+    preset.group_name?.trim() ||
+    preset.group?.trim() ||
+    'CUSTOM';
+  return raw.toUpperCase();
 }
 
 /**
@@ -65,15 +77,17 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
     const groups = new Map<string, RadioPreset[]>();
 
     for (const preset of presets) {
-      const groupName = (preset.group_name || preset.group || 'CUSTOM').toUpperCase();
+      const groupName = getPresetGroupLabel(preset);
       const subChannels = getPresetSubChannels(preset);
 
       if (q) {
         const matchesName = preset.name.toLowerCase().includes(q);
         const matchesGroup = groupName.toLowerCase().includes(q);
         const matchesDesc = (preset.description || '').toLowerCase().includes(q);
-        const matchesFreq = subChannels.some((ch) =>
-          formatFreqMHz(ch.frequency_hz).includes(q)
+        const matchesFreq = subChannels.some(
+          (ch) =>
+            formatFreqMHz(ch.frequency_hz).includes(q) ||
+            (ch.name || '').toLowerCase().includes(q)
         );
         if (!matchesName && !matchesGroup && !matchesDesc && !matchesFreq) {
           continue;
@@ -259,14 +273,15 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                   {groupPresets.map((preset) => {
                     const isActive =
                       activeChannelId !== null &&
+                      activeChannelId !== undefined &&
                       String(preset.id) === String(activeChannelId);
                     const subChannels = getPresetSubChannels(preset);
 
                     return (
                       <button
-                        key={preset.id}
+                        key={String(preset.id)}
                         type="button"
-                        onClick={() => onActivateChannel(String(preset.id))}
+                        onClick={() => onActivateChannel?.(preset.id)}
                         className={`w-full text-left p-2.5 rounded-inputs border transition-colors cursor-pointer ${
                           isActive
                             ? 'bg-nvr-surface border-nvr-accent text-nvr-text'
@@ -287,7 +302,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                         <div className="flex flex-wrap gap-1">
                           {subChannels.map((sub, idx) => (
                             <span
-                              key={`${preset.id}-sub-${sub.slot ?? idx}`}
+                              key={`${String(preset.id)}-sub-${sub.slot ?? idx}`}
                               className="px-1.5 py-0.5 rounded bg-nvr-elevated border border-nvr-border font-mono text-[10px] text-nvr-muted"
                             >
                               {formatFreqMHz(sub.frequency_hz)} {sub.modulation}
