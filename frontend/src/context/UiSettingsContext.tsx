@@ -1,13 +1,34 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 
+export type WaterfallColormap =
+  | 'turbo'
+  | 'inferno'
+  | 'plasma'
+  | 'viridis'
+  | 'classic'
+  | 'phosphor'
+  | 'grayscale';
+
+// Legacy v1 spectrum types (retained until v1 spectrum component is replaced in Tasks 9-10)
 export type SpectrumColorMap = 'phosphor' | 'cyan' | 'amber' | 'monochrome';
 export type SpectrumFps = 60 | 30 | 15;
 export type SpectrumDecay = 'fast' | 'normal' | 'slow' | 'off';
+
 export type TimeFormat = '24h' | '12h';
 export type TimelineDensity = 'standard' | 'compact';
 
 export interface UiSettings {
-  // Live Spectrum settings
+  // NovaSDR Waterfall settings
+  waterfallColormap: WaterfallColormap;
+  waterfallMinDb: number;
+  waterfallMaxDb: number;
+  waterfallAutoRange: boolean;
+  waterfallBrightness: number;
+  waterfallContrast: number;
+  waterfallZoom: number;
+  waterfallFps: number;
+
+  // Legacy v1 Live Spectrum settings (retained temporarily for un-migrated v1 components)
   spectrumColorMap: SpectrumColorMap;
   spectrumFps: SpectrumFps;
   spectrumDecay: SpectrumDecay;
@@ -22,6 +43,15 @@ export interface UiSettings {
 }
 
 export const DEFAULT_UI_SETTINGS: UiSettings = {
+  waterfallColormap: 'turbo',
+  waterfallMinDb: -105,
+  waterfallMaxDb: -15,
+  waterfallAutoRange: true,
+  waterfallBrightness: 0,
+  waterfallContrast: 1.0,
+  waterfallZoom: 1,
+  waterfallFps: 20,
+
   spectrumColorMap: 'phosphor',
   spectrumFps: 30,
   spectrumDecay: 'normal',
@@ -44,22 +74,31 @@ export interface UiSettingsContextType {
 
 const UiSettingsContext = createContext<UiSettingsContextType | undefined>(undefined);
 
+/**
+ * Persists NovaSDR waterfall visualization and general NVR interface preferences in localStorage.
+ */
 export const UiSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [settings, setSettings] = useState<UiSettings>(() => {
     try {
       const stored = localStorage.getItem(UI_SETTINGS_STORAGE_KEY);
       if (stored) {
         const parsed = JSON.parse(stored);
-        return { ...DEFAULT_UI_SETTINGS, ...parsed };
+        if (parsed && typeof parsed === 'object') {
+          return { ...DEFAULT_UI_SETTINGS, ...parsed };
+        }
       }
-    } catch {}
+    } catch {
+      // Ignore malformed stored settings
+    }
     return DEFAULT_UI_SETTINGS;
   });
 
   useEffect(() => {
     try {
       localStorage.setItem(UI_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
-    } catch {}
+    } catch {
+      // Ignore storage quota / privacy errors
+    }
   }, [settings]);
 
   const updateSettings = (newSettings: Partial<UiSettings>) => {

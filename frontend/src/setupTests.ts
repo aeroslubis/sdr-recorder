@@ -20,45 +20,61 @@ if (typeof (globalThis as any).jest === 'undefined') {
   };
 }
 
-// Canvas 2D context mock for jsdom
-HTMLCanvasElement.prototype.getContext = vi.fn().mockImplementation((contextId: string) => {
+function createMockCanvas2dContext() {
+  return {
+    fillRect: vi.fn(),
+    strokeRect: vi.fn(),
+    clearRect: vi.fn(),
+    getImageData: vi.fn((_x?: number, _y?: number, width = 1, height = 1) => ({
+      width,
+      height,
+      data: new Uint8ClampedArray((width || 1) * (height || 1) * 4),
+    })),
+    putImageData: vi.fn(),
+    createImageData: vi.fn((width = 1, height = 1) => ({
+      width,
+      height,
+      data: new Uint8ClampedArray((width || 1) * (height || 1) * 4),
+    })),
+    createLinearGradient: vi.fn(() => ({
+      addColorStop: vi.fn(),
+    })),
+    setTransform: vi.fn(),
+    drawImage: vi.fn(),
+    save: vi.fn(),
+    fillText: vi.fn(),
+    restore: vi.fn(),
+    beginPath: vi.fn(),
+    moveTo: vi.fn(),
+    lineTo: vi.fn(),
+    closePath: vi.fn(),
+    stroke: vi.fn(),
+    translate: vi.fn(),
+    scale: vi.fn(),
+    rotate: vi.fn(),
+    arc: vi.fn(),
+    fill: vi.fn(),
+    measureText: vi.fn(() => ({ width: 40 })),
+    transform: vi.fn(),
+    rect: vi.fn(),
+    clip: vi.fn(),
+    canvas: { width: 1200, height: 100 },
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    font: '',
+    textAlign: 'left',
+    textBaseline: 'alphabetic',
+  };
+}
+
+// Canvas 2D context mock for jsdom (plain function wrapper so vi.restoreAllMocks() never clears it)
+HTMLCanvasElement.prototype.getContext = function getContext(contextId: string) {
   if (contextId === '2d') {
-    return {
-      fillRect: vi.fn(),
-      clearRect: vi.fn(),
-      getImageData: vi.fn(() => ({ data: new Array(4) })),
-      putImageData: vi.fn(),
-      createImageData: vi.fn(() => []),
-      setTransform: vi.fn(),
-      drawImage: vi.fn(),
-      save: vi.fn(),
-      fillText: vi.fn(),
-      restore: vi.fn(),
-      beginPath: vi.fn(),
-      moveTo: vi.fn(),
-      lineTo: vi.fn(),
-      closePath: vi.fn(),
-      stroke: vi.fn(),
-      translate: vi.fn(),
-      scale: vi.fn(),
-      rotate: vi.fn(),
-      arc: vi.fn(),
-      fill: vi.fn(),
-      measureText: vi.fn(() => ({ width: 40 })),
-      transform: vi.fn(),
-      rect: vi.fn(),
-      clip: vi.fn(),
-      canvas: { width: 1200, height: 100 },
-      fillStyle: '',
-      strokeStyle: '',
-      lineWidth: 1,
-      font: '',
-      textAlign: 'left',
-      textBaseline: 'alphabetic',
-    };
+    return createMockCanvas2dContext();
   }
   return null;
-}) as any;
+} as any;
 
 // Web Audio API mock for jsdom
 class MockAudioNode {
@@ -163,5 +179,3 @@ Object.defineProperty(window, 'sessionStorage', {
   value: createStorageMock(),
   writable: true,
 });
-
-

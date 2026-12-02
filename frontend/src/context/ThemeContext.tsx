@@ -12,15 +12,16 @@ const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export const THEME_STORAGE_KEY = 'sdr_theme';
 
+/**
+ * Provides Night Mode ('dark', default) and Light Mode ('light') theme state
+ * synchronized with `document.documentElement` and `localStorage`.
+ */
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [theme, setThemeState] = useState<Theme>(() => {
     try {
       const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
       if (savedTheme === 'light' || savedTheme === 'dark') {
         return savedTheme;
-      }
-      if (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
-        return 'light';
       }
     } catch {
       // Fallback in environments where localStorage is unavailable
@@ -65,7 +66,6 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 export const useTheme = (): ThemeContextType => {
   const context = useContext(ThemeContext);
   if (!context) {
-    // Provide a safe fallback if used outside of ThemeProvider
     return {
       theme: 'dark',
       toggleTheme: () => {},

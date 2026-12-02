@@ -17,6 +17,20 @@ export default {
   theme: {
     extend: {
       colors: {
+        // Dahua / Hikvision NVR dual-theme tokens
+        nvr: {
+          bg: withOpacity('--nvr-bg-rgb'),
+          surface: withOpacity('--nvr-surface-rgb'),
+          elevated: withOpacity('--nvr-elevated-rgb'),
+          border: withOpacity('--nvr-border-rgb'),
+          text: withOpacity('--nvr-text-rgb'),
+          muted: withOpacity('--nvr-muted-rgb'),
+          accent: withOpacity('--nvr-accent-rgb'),
+          rec: withOpacity('--nvr-rec-rgb'),
+          ok: withOpacity('--nvr-ok-rgb'),
+          warn: withOpacity('--nvr-warn-rgb'),
+        },
+        // Legacy v1 color aliases (preserved until Tasks 9-10 migrate remaining components)
         obsidian: withOpacity('--color-obsidian-rgb'),
         ash: withOpacity('--color-ash-rgb'),
         charcoal: withOpacity('--color-charcoal-rgb'),
@@ -31,17 +45,17 @@ export default {
         'midnight-emerald': withOpacity('--color-midnight-emerald-rgb'),
       },
       fontFamily: {
-        circular: ['Circular', 'ui-sans-serif', 'system-ui', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', 'sans-serif'],
-        mono: ['Source Code Pro', 'JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
+        circular: ['Inter', 'Circular', 'ui-sans-serif', 'system-ui', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', 'sans-serif'],
+        mono: ['JetBrains Mono', 'Source Code Pro', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
       },
       borderRadius: {
-        cards: '16px',
-        inputs: '8px',
-        buttons: '9999px',
+        cards: '10px',
+        inputs: '6px',
+        buttons: '6px',
         pill: '9999px',
       },
       boxShadow: {
-        sm: 'rgba(0, 0, 0, 0.1) 0px 4px 6px -1px, rgba(0, 0, 0, 0.1) 0px 2px 4px -2px',
+        sm: 'var(--shadow-sm)',
       },
     },
   },

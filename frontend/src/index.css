@@ -3,37 +3,59 @@
 @tailwind utilities;
 
 :root {
-  /* Dark Theme Tokens (Default) */
-  --color-obsidian-rgb: 18 18 18;
-  --color-ash-rgb: 36 36 36;
-  --color-charcoal-rgb: 46 46 46;
-  --color-slate-rgb: 57 57 57;
-  --color-graphite-rgb: 77 77 77;
-  --color-smoke-rgb: 137 137 137;
-  --color-silver-mist-rgb: 180 180 180;
-  --color-snow-rgb: 250 250 250;
-  --color-phosphor-green-rgb: 62 207 142;
-  --color-mint-pulse-rgb: 0 197 115;
-  --color-forest-depth-rgb: 31 75 55;
-  --color-midnight-emerald-rgb: 0 98 57;
+  /* Dahua / Hikvision NVR Night Mode (Default) */
+  --nvr-bg-rgb: 11 15 20;
+  --nvr-surface-rgb: 18 24 32;
+  --nvr-elevated-rgb: 24 32 43;
+  --nvr-border-rgb: 38 50 66;
+  --nvr-text-rgb: 226 232 240;
+  --nvr-muted-rgb: 148 163 184;
+  --nvr-accent-rgb: 0 136 204;
+  --nvr-rec-rgb: 229 57 53;
+  --nvr-ok-rgb: 34 197 94;
+  --nvr-warn-rgb: 245 158 11;
 
-  /* Hex aliases for direct CSS var usage */
-  --color-phosphor-green: #3ecf8e;
-  --color-mint-pulse: #00c573;
-  --color-forest-depth: #1f4b37;
-  --color-midnight-emerald: #006239;
-  --color-snow: #fafafa;
-  --color-silver-mist: #b4b4b4;
-  --color-smoke: #898989;
-  --color-graphite: #4d4d4d;
-  --color-slate: #393939;
-  --color-charcoal: #2e2e2e;
-  --color-ash: #242424;
-  --color-obsidian: #121212;
+  --nvr-bg: #0b0f14;
+  --nvr-surface: #121820;
+  --nvr-elevated: #18202b;
+  --nvr-border: #263242;
+  --nvr-text: #e2e8f0;
+  --nvr-muted: #94a3b8;
+  --nvr-accent: #0088cc;
+  --nvr-rec: #e53935;
+  --nvr-ok: #22c55e;
+  --nvr-warn: #f59e0b;
+
+  /* Legacy v1 Dark Theme Aliases (preserved until v1 components are migrated in Tasks 9-10) */
+  --color-obsidian-rgb: 11 15 20;
+  --color-ash-rgb: 18 24 32;
+  --color-charcoal-rgb: 38 50 66;
+  --color-slate-rgb: 38 50 66;
+  --color-graphite-rgb: 77 92 112;
+  --color-smoke-rgb: 148 163 184;
+  --color-silver-mist-rgb: 203 213 225;
+  --color-snow-rgb: 226 232 240;
+  --color-phosphor-green-rgb: 0 136 204;
+  --color-mint-pulse-rgb: 14 165 233;
+  --color-forest-depth-rgb: 12 74 110;
+  --color-midnight-emerald-rgb: 7 89 133;
+
+  --color-phosphor-green: #0088cc;
+  --color-mint-pulse: #0ea5e9;
+  --color-forest-depth: #0c4a6e;
+  --color-midnight-emerald: #075985;
+  --color-snow: #e2e8f0;
+  --color-silver-mist: #cbd5e1;
+  --color-smoke: #94a3b8;
+  --color-graphite: #4d5c70;
+  --color-slate: #263242;
+  --color-charcoal: #263242;
+  --color-ash: #121820;
+  --color-obsidian: #0b0f14;
 
   /* Typography — Font Families */
-  --font-circular: 'Circular', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-source-code-pro: 'Source Code Pro', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-circular: 'Inter', 'Circular', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-source-code-pro: 'JetBrains Mono', 'Source Code Pro', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
   /* Typography — Scale */
   --text-caption: 12px;
@@ -62,82 +84,84 @@
   --font-weight-regular: 400;
   --font-weight-medium: 500;
 
-  /* Spacing */
-  --spacing-unit: 8px;
-  --spacing-8: 8px;
-  --spacing-16: 16px;
-  --spacing-24: 24px;
-  --spacing-32: 32px;
-  --spacing-40: 40px;
-  --spacing-48: 48px;
-  --spacing-64: 64px;
-  --spacing-80: 80px;
-  --spacing-96: 96px;
-  --spacing-112: 112px;
-  --spacing-128: 128px;
-  --spacing-224: 224px;
-
-  /* Layout */
-  --page-max-width: 1200px;
-  --section-gap: 64-96px;
-  --card-padding: 24px;
-  --element-gap: 8-16px;
-
   /* Border Radius */
   --radius-lg: 8px;
-  --radius-2xl: 16px;
+  --radius-2xl: 12px;
   --radius-full: 9999px;
   --radius-tags: 9999px;
-  --radius-cards: 16px;
-  --radius-inputs: 8px;
-  --radius-buttons: 9999px;
+  --radius-cards: 10px;
+  --radius-inputs: 6px;
+  --radius-buttons: 6px;
 
   /* Shadows */
-  --shadow-sm: rgba(0, 0, 0, 0.1) 0px 4px 6px -1px, rgba(0, 0, 0, 0.1) 0px 2px 4px -2px;
+  --shadow-sm: rgba(0, 0, 0, 0.25) 0px 4px 12px -2px, rgba(0, 0, 0, 0.18) 0px 2px 6px -2px;
 
   /* Surfaces */
-  --surface-obsidian-canvas: var(--color-obsidian);
-  --surface-ash-card: var(--color-ash);
-  --surface-charcoal-border: var(--color-charcoal);
+  --surface-obsidian-canvas: var(--nvr-bg);
+  --surface-ash-card: var(--nvr-surface);
+  --surface-charcoal-border: var(--nvr-border);
 
   /* Scrollbar */
-  --scrollbar-track: #121212;
-  --scrollbar-thumb: #2e2e2e;
-  --scrollbar-thumb-hover: #4d4d4d;
+  --scrollbar-track: #0b0f14;
+  --scrollbar-thumb: #263242;
+  --scrollbar-thumb-hover: #475569;
 }
 
 :root.light,
 html.light,
 body.light,
 [data-theme="light"] {
-  /* Light Theme Tokens */
-  --color-obsidian-rgb: 248 250 252;
+  /* Dahua / Hikvision NVR Light Mode */
+  --nvr-bg-rgb: 241 245 249;
+  --nvr-surface-rgb: 255 255 255;
+  --nvr-elevated-rgb: 226 232 240;
+  --nvr-border-rgb: 203 213 225;
+  --nvr-text-rgb: 15 23 42;
+  --nvr-muted-rgb: 71 85 105;
+  --nvr-accent-rgb: 2 132 199;
+  --nvr-rec-rgb: 220 38 38;
+  --nvr-ok-rgb: 22 163 74;
+  --nvr-warn-rgb: 217 119 6;
+
+  --nvr-bg: #f1f5f9;
+  --nvr-surface: #ffffff;
+  --nvr-elevated: #e2e8f0;
+  --nvr-border: #cbd5e1;
+  --nvr-text: #0f172a;
+  --nvr-muted: #475569;
+  --nvr-accent: #0284c7;
+  --nvr-rec: #dc2626;
+  --nvr-ok: #16a34a;
+  --nvr-warn: #d97706;
+
+  /* Legacy v1 Light Theme Aliases */
+  --color-obsidian-rgb: 241 245 249;
   --color-ash-rgb: 255 255 255;
-  --color-charcoal-rgb: 226 232 240;
+  --color-charcoal-rgb: 203 213 225;
   --color-slate-rgb: 203 213 225;
   --color-graphite-rgb: 148 163 184;
-  --color-smoke-rgb: 100 116 139;
+  --color-smoke-rgb: 71 85 105;
   --color-silver-mist-rgb: 51 65 85;
   --color-snow-rgb: 15 23 42;
-  --color-phosphor-green-rgb: 5 150 105;
-  --color-mint-pulse-rgb: 16 185 129;
-  --color-forest-depth-rgb: 209 250 229;
-  --color-midnight-emerald-rgb: 167 243 208;
+  --color-phosphor-green-rgb: 2 132 199;
+  --color-mint-pulse-rgb: 14 165 233;
+  --color-forest-depth-rgb: 224 242 254;
+  --color-midnight-emerald-rgb: 186 230 253;
 
-  --color-phosphor-green: #059669;
-  --color-mint-pulse: #10b981;
-  --color-forest-depth: #d1fae5;
-  --color-midnight-emerald: #a7f3d0;
+  --color-phosphor-green: #0284c7;
+  --color-mint-pulse: #0ea5e9;
+  --color-forest-depth: #e0f2fe;
+  --color-midnight-emerald: #bae6fd;
   --color-snow: #0f172a;
   --color-silver-mist: #334155;
-  --color-smoke: #64748b;
+  --color-smoke: #475569;
   --color-graphite: #94a3b8;
   --color-slate: #cbd5e1;
-  --color-charcoal: #e2e8f0;
+  --color-charcoal: #cbd5e1;
   --color-ash: #ffffff;
-  --color-obsidian: #f8fafc;
+  --color-obsidian: #f1f5f9;
 
-  --shadow-sm: rgba(0, 0, 0, 0.05) 0px 1px 3px 0px, rgba(0, 0, 0, 0.05) 0px 1px 2px -1px;
+  --shadow-sm: rgba(15, 23, 42, 0.08) 0px 1px 3px 0px, rgba(15, 23, 42, 0.04) 0px 1px 2px -1px;
 
   --scrollbar-track: #f1f5f9;
   --scrollbar-thumb: #cbd5e1;
@@ -152,8 +176,8 @@ html, body, #root {
 
 body {
   margin: 0;
-  background-color: var(--surface-obsidian-canvas);
-  color: var(--color-snow);
+  background-color: var(--nvr-bg);
+  color: var(--nvr-text);
   font-family: var(--font-circular);
   letter-spacing: -0.007em;
   -webkit-font-smoothing: antialiased;

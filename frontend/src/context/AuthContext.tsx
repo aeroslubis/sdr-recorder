@@ -19,6 +19,9 @@ export interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+/**
+ * Manages single-admin JWT session verification, login, and logout across storage backends.
+ */
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [token, setToken] = useState<string | null>(() => readStoredToken());
   const [user, setUser] = useState<User | null>(null);
@@ -42,7 +45,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         if (response.ok) {
           const userData = await response.json();
-          setUser(userData);
+          setUser({ id: userData.id, username: userData.username });
           setToken(storedToken);
         } else {
           clearStoredTokens();
@@ -51,7 +54,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       } catch (err) {
         console.error('Session verification error:', err);
-        // Retain token in case of transient network error, or clear if unverified
         setUser(null);
       } finally {
         setIsLoading(false);
@@ -80,8 +82,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         let errorDetail = 'Invalid username or password';
         try {
           const errData = await response.json();
-          if (errData.detail) {
-            errorDetail = errData.detail;
+          if (errData?.detail) {
+            errorDetail = String(errData.detail);
           }
         } catch {
           // fallback
@@ -95,8 +97,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setToken(data.token);
       setUser(data.user);
       return true;
-    } catch (err: any) {
-      const msg = err?.message || 'Connection error. Please try again.';
+    } catch (err: unknown) {
+      const msg = err instanceof Error && err.message ? err.message : 'Connection error. Please try again.';
       setError(msg);
       return false;
     }
