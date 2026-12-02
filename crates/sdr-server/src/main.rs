@@ -1,4 +1,80 @@
-fn main() {
-    let _cfg = sdr_core::config::AppConfig::from_env();
-    println!("sdr-server placeholder");
+//! CLI entry point for the SDR-Recorder NVR v2 Axum server.
+
+use std::net::SocketAddr;
+
+use clap::Parser;
+use rusqlite::params;
+use sdr_core::config::AppConfig;
+use sdr_core::db::{
+    get_active_channels, get_radio_config, get_system_settings, init_db, open_connection,
+};
+use sdr_server::app::build_router;
+use sdr_server::state::AppState;
+use tracing_subscriber::EnvFilter;
+
+#[derive(Debug, Parser)]
+#[command(name = "sdr-recorder", about = "SDR-Recorder NVR v2 Server")]
+struct Cli {
+    /// Host IP address to bind (defaults to SDR_HOST env or 0.0.0.0).
+    #[arg(long)]
+    host: Option<String>,
+
+    /// TCP port to bind (defaults to SDR_PORT env or 8000).
+    #[arg(long)]
+    port: Option<u16>,
+
+    /// Reset the admin user's password to DEFAULT_ADMIN_PASSWORD (default 12345) and exit.
+    #[arg(long)]
+    reset_password: bool,
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let cli = Cli::parse();
+    let config = AppConfig::from_env();
+    init_db(&config.db_path, &config)?;
+
+    if cli.reset_password {
+        let conn = open_connection(&config.db_path)?;
+        let hash = bcrypt::hash(&config.default_admin_password, bcrypt::DEFAULT_COST)?;
+        conn.execute(
+            "UPDATE users SET password_hash = ?1 WHERE username = ?2",
+            params![hash, &config.default_admin_username],
+        )?;
+        println!(
+            "Successfully reset password for '{}' to default.",
+            config.default_admin_username
+        );
+        return Ok(());
+    }
+
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .init();
+
+    let conn = open_connection(&config.db_path)?;
+    let radio_cfg = get_radio_config(&conn)?;
+    let active_channels = get_active_channels(&conn)?;
+    let system_settings = get_system_settings(&conn)?;
+    drop(conn);
+
+    let host = cli
+        .host
+        .or_else(|| {
+            std::env::var("SDR_HOST")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+        })
+        .unwrap_or_else(|| "0.0.0.0".to_string());
+    let port = cli.port.unwrap_or(config.sdr_port);
+    let addr: SocketAddr = format!("{host}:{port}").parse()?;
+    let state = AppState::with_stub(config, false, radio_cfg, active_channels, system_settings);
+    let router = build_router(state);
+
+    tracing::info!(%addr, "starting SDR-Recorder NVR v2 server");
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    axum::serve(listener, router).await?;
+    Ok(())
 }

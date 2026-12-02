@@ -5,4 +5,34 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+anyhow = "1"
+axum = { version = "0.7", features = ["ws"] }
+bcrypt = "0.16"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive"] }
+futures-util = "0.3"
+jsonwebtoken = "9"
+mime_guess = "2"
+nix = { version = "0.29", features = ["ioctl"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+rust-embed = "8"
 sdr-core = { path = "../sdr-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["cors", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+num-complex = "0.4"
+tempfile = "3"
+tokio-tungstenite = "0.24"
+zstd = "0.13"
+
+# Temporary allowance until Task 7 wires all server crates (ws, rust-embed, nix).
+[lints.cargo]
+unused_dependencies = "allow"
