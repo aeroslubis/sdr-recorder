@@ -2,4 +2,5 @@
 
 pub mod config;
 pub mod db;
+pub mod dsp;
 pub mod models;
