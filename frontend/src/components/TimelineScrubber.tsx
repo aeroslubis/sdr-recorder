@@ -450,7 +450,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   return (
     <div
       ref={containerRef}
-      className={`bg-nvr-surface border border-nvr-border rounded-cards p-2.5 flex flex-col gap-2 select-none relative overscroll-contain ${className}`}
+      className={`bg-nvr-surface border-b border-nvr-border p-2.5 flex flex-col gap-2 select-none relative overscroll-contain ${className}`}
       aria-label="24-Hour Timeline Scrubber"
     >
       {/* Top Header & Zoom Controls */}

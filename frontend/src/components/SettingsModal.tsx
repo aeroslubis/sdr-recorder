@@ -475,12 +475,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     resetSettings: resetUiSettings,
   } = useUiSettings();
 
+  const wasOpenRef = React.useRef(false);
+
   useEffect(() => {
-    setActiveTab(initialTab);
-    if (isOpen && initialDongleConfig) {
-      setDongleConfig((prev) => ({ ...prev, ...initialDongleConfig }));
+    if (isOpen) {
+      setActiveTab(initialTab);
     }
-  }, [initialTab, isOpen, initialDongleConfig]);
+  }, [initialTab, isOpen]);
 
   // Devices enumeration
   const [devices, setDevices] = useState<DeviceItem[]>([
@@ -505,12 +506,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       })
       .catch(() => {});
   };
-
-  useEffect(() => {
-    if (isOpen) {
-      refreshDevices();
-    }
-  }, [isOpen, activeTab]);
 
   // Tab 1: Dongle Configuration State
   const [dongleConfig, setDongleConfig] = useState<DongleHardwareConfig>({
@@ -650,10 +645,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !wasOpenRef.current) {
+      if (initialDongleConfig) {
+        setDongleConfig((prev) => ({ ...prev, ...initialDongleConfig }));
+      }
+      refreshDevices();
       fetchServerSettingsAndTime();
     }
-  }, [isOpen, activeTab]);
+    wasOpenRef.current = isOpen;
+  }, [isOpen, initialDongleConfig]);
 
   // Tab 5: Storage Settings State
   const [storageSettings, setStorageSettings] = useState<StorageSettings>({

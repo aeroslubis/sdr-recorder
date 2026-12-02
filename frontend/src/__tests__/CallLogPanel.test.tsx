@@ -42,11 +42,13 @@ describe('CallLogPanel Component', () => {
       />
     );
 
-    // Initial render displays all calls
+    // Initial render displays all calls, without Star or Delete buttons
     expect(screen.getByText(/14:32:10/i)).toBeInTheDocument();
     expect(screen.getByText(/14:28:45/i)).toBeInTheDocument();
     expect(screen.getByText(/14:15:00/i)).toBeInTheDocument();
     expect(screen.getByText(/3 calls/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /star/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /delete/i })).not.toBeInTheDocument();
   });
 
   test('triggers onPlay callback when play button clicked', () => {
@@ -89,7 +91,7 @@ describe('CallLogPanel Component', () => {
   });
 
   test('displays empty state when no calls match criteria', () => {
-    render(<CallLogPanel calls={[]} onPlay={jest.fn()} onToggleStar={jest.fn()} />);
+    render(<CallLogPanel calls={[]} onPlay={jest.fn()} />);
     expect(screen.getByText(/no transmissions found/i)).toBeInTheDocument();
   });
 

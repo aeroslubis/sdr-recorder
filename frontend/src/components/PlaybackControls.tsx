@@ -47,7 +47,7 @@ export const PlaybackControls: React.FC<PlaybackControlsProps> = ({
 }) => {
   return (
     <div
-      className={`bg-nvr-surface border border-nvr-border rounded-cards px-3 py-2 flex flex-wrap items-center justify-between gap-2.5 select-none ${className}`}
+      className={`bg-nvr-surface px-3 py-2 flex flex-wrap items-center justify-between gap-2.5 select-none ${className}`}
       aria-label="Audio Playback Controls"
     >
       {/* Left: Transport buttons + Volume slider + Active Call Badge */}

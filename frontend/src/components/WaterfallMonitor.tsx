@@ -29,17 +29,9 @@ export interface WaterfallMonitorProps {
 }
 
 const MAX_HISTORY_ROWS = 240;
-const RULER_HEIGHT_PX = 34;
+const RULER_HEIGHT_PX = 20;
 const ZOOM_LEVELS = [1, 2, 4, 8, 16] as const;
 const FPS_OPTIONS = [10, 20, 30] as const;
-
-function getModulationHalfBandwidthHz(modulation: string): number {
-  const mod = modulation.toUpperCase();
-  if (mod === 'WFM') return 90_000;
-  if (mod === 'AM') return 5_000;
-  if (mod === 'USB' || mod === 'LSB') return 2_800;
-  return 6_250; // NFM default
-}
 
 /**
  * Strictly display-only NovaSDR RF Waterfall & Passband Canvas monitor.
@@ -52,7 +44,7 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
   tunerCenterHz,
   sampleRate,
   channels = [],
-  focusedSlot = 0,
+  focusedSlot: _focusedSlot = 0,
   hardwareConnected = true,
   className = '',
 }) => {
@@ -162,11 +154,7 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
     const bgCanvas = isLight ? '#f1f5f9' : '#0b0f14';
     const rulerBg = isLight ? '#ffffff' : '#121820';
     const borderCol = isLight ? '#cbd5e1' : '#263242';
-    const textCol = isLight ? '#0f172a' : '#e2e8f0';
     const mutedCol = isLight ? '#475569' : '#94a3b8';
-    const accentCol = isLight ? '#0284c7' : '#0088cc';
-    const recCol = isLight ? '#dc2626' : '#e53935';
-    const okCol = isLight ? '#16a34a' : '#22c55e';
 
     ctx.fillStyle = bgCanvas;
     ctx.fillRect(0, 0, width, height);
@@ -267,62 +255,6 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
       const labelX = i === 0 ? 4 : i === tickCount ? width - 4 : x;
       ctx.fillText(formatFreqMHz(tickHz, 3), labelX, 4);
     }
-
-    // Sub-channel CH1..CH3 passband brackets across ruler + faint vertical guide
-    channels.forEach((ch) => {
-      if (effectiveSampleRate <= 0) return;
-      const chCenterRatio = (ch.frequency_hz - visStartHz) / visSpanHz;
-      if (chCenterRatio < -0.05 || chCenterRatio > 1.05) return;
-
-      const xCenter = chCenterRatio * width;
-      const halfBwPx = Math.max(
-        6,
-        (getModulationHalfBandwidthHz(ch.modulation) / visSpanHz) * width
-      );
-
-      const bracketColor = ch.recording
-        ? recCol
-        : ch.squelch_open
-        ? okCol
-        : accentCol;
-
-      const isFocused = ch.slot === focusedSlot;
-      const bracketTop = 17;
-      const bracketBottom = RULER_HEIGHT_PX - 2;
-
-      // Vertical passband overlay on waterfall area
-      ctx.fillStyle = ch.recording
-        ? isLight
-          ? 'rgba(220, 38, 38, 0.10)'
-          : 'rgba(229, 57, 53, 0.12)'
-        : ch.squelch_open
-        ? isLight
-          ? 'rgba(22, 163, 74, 0.10)'
-          : 'rgba(34, 197, 94, 0.12)'
-        : isLight
-        ? 'rgba(2, 132, 199, 0.06)'
-        : 'rgba(0, 136, 204, 0.08)';
-      ctx.fillRect(xCenter - halfBwPx, wfTop, halfBwPx * 2, wfHeight);
-
-      // Bracket indicator in ruler
-      ctx.strokeStyle = bracketColor;
-      ctx.lineWidth = isFocused ? 2 : 1.5;
-      ctx.beginPath();
-      ctx.moveTo(xCenter - halfBwPx, bracketBottom);
-      ctx.lineTo(xCenter - halfBwPx, bracketTop);
-      ctx.lineTo(xCenter + halfBwPx, bracketTop);
-      ctx.lineTo(xCenter + halfBwPx, bracketBottom);
-      ctx.stroke();
-
-      // CHn Label
-      const statusLabel = ch.recording ? 'REC' : ch.squelch_open ? 'OPEN' : 'IDLE';
-      const label = `CH${ch.slot + 1} ${statusLabel}`;
-      ctx.fillStyle = isFocused ? textCol : bracketColor;
-      ctx.font = 'bold 10px "JetBrains Mono", monospace';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
-      ctx.fillText(label, Math.max(26, Math.min(width - 26, xCenter)), 19);
-    });
   }, [
     isLight,
     zoom,
@@ -335,8 +267,6 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
     maxDb,
     brightness,
     contrast,
-    channels,
-    focusedSlot,
   ]);
 
   const latestDrawRef = useRef(drawWaterfall);
@@ -480,12 +410,9 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
     setCursorFreqHz(null);
   };
 
-  const panOffsetKhz = ((clampedPanCenterRatio - 0.5) * effectiveSampleRate) / 1000;
-  const isPanned = Math.abs(panOffsetKhz) >= 0.1;
-
   return (
     <section
-      className={`flex flex-col h-full min-h-0 bg-nvr-surface border border-nvr-border rounded-cards overflow-hidden select-none ${className}`}
+      className={`flex flex-col h-full min-h-0 bg-nvr-surface border-b border-nvr-border overflow-hidden select-none ${className}`}
       aria-label="RF Waterfall Monitor"
     >
       {/* Compact NVR Waterfall Toolbar */}
@@ -499,14 +426,6 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
           {/* Center / Span Info Pill */}
           <div className="px-2 py-0.5 rounded-pill bg-nvr-surface border border-nvr-border font-mono text-[11px] text-nvr-muted">
             CF {formatFreqMHz(effectiveCenterHz, 3)} MHz · Span {formatFreqMHz(effectiveSampleRate, 3)} MHz
-          </div>
-
-          {/* Visual Zoom / Pan State Pill */}
-          <div
-            data-testid="waterfall-view-state"
-            className="px-2 py-0.5 rounded-pill bg-nvr-surface border border-nvr-border font-mono text-[11px] text-nvr-accent"
-          >
-            {zoom}x{isPanned ? ` · Pan ${panOffsetKhz >= 0 ? '+' : ''}${panOffsetKhz.toFixed(1)} kHz` : ''}
           </div>
 
           {cursorFreqHz !== null && (

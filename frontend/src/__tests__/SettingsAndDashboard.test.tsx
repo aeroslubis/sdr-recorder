@@ -815,4 +815,49 @@ describe('Task 10: 7-Tab SettingsModal & Single-Screen NVR DashboardLayout', () 
       vi.unstubAllGlobals();
     }
   });
+
+  test('test_settings_modal_stays_on_selected_tab_when_parent_rerenders', () => {
+    const { rerender } = render(
+      <ThemeProvider>
+        <UiSettingsProvider>
+          <SettingsModal
+            isOpen={true}
+            initialTab="dongle"
+            onClose={vi.fn()}
+            onSaveDongle={vi.fn()}
+            onSaveStorage={vi.fn()}
+            onChangePassword={vi.fn()}
+            initialDongleConfig={{ rf_gain: 38.6, ppm_offset: 0, sample_rate: 2048000 }}
+          />
+        </UiSettingsProvider>
+      </ThemeProvider>
+    );
+
+    const channelsTab = screen.getByRole('tab', { name: /^Channels$/i });
+    fireEvent.click(channelsTab);
+    expect(channelsTab).toHaveAttribute('aria-selected', 'true');
+
+    // Simulate frequent parent telemetry re-render passing a fresh initialDongleConfig object
+    rerender(
+      <ThemeProvider>
+        <UiSettingsProvider>
+          <SettingsModal
+            isOpen={true}
+            initialTab="dongle"
+            onClose={vi.fn()}
+            onSaveDongle={vi.fn()}
+            onSaveStorage={vi.fn()}
+            onChangePassword={vi.fn()}
+            initialDongleConfig={{ rf_gain: 38.6, ppm_offset: 0, sample_rate: 2048000 }}
+          />
+        </UiSettingsProvider>
+      </ThemeProvider>
+    );
+
+    expect(screen.getByRole('tab', { name: /^Channels$/i })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    expect(screen.getByRole('button', { name: /Add New Channel/i })).toBeInTheDocument();
+  });
 });

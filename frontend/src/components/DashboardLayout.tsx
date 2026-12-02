@@ -84,7 +84,6 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
   const [selectedCallId, setSelectedCallId] = useState<number | null>(null);
   const [currentTimeMs, setCurrentTimeMs] = useState<number>(0);
   const [callSearchQuery, setCallSearchQuery] = useState<string>('');
-  const [starredOnly, setStarredOnly] = useState<boolean>(false);
 
   // Playback state
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -413,9 +412,6 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
     if (callSearchQuery.trim()) {
       params.set('q', callSearchQuery.trim());
     }
-    if (starredOnly) {
-      params.set('starred', 'true');
-    }
 
     authFetch(`/api/recordings?${params.toString()}`)
       .then((res) => (res.ok ? res.json() : []))
@@ -425,7 +421,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
         }
       })
       .catch(() => {});
-  }, [authFetch, selectedDate, callSearchQuery, starredOnly]);
+  }, [authFetch, selectedDate, callSearchQuery]);
 
   useEffect(() => {
     fetchRecordingsForDate();
@@ -772,34 +768,15 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
     }
   };
 
-  const handleToggleStar = async (callId: number, nextStarred: boolean) => {
-    setCalls((prev) =>
-      prev.map((c) =>
-        c.id === callId ? { ...c, isStarred: nextStarred, is_starred: nextStarred ? 1 : 0 } : c
-      )
-    );
-    try {
-      await authFetch(`/api/recordings/${callId}/star`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ is_starred: nextStarred }),
-      });
-    } catch {}
-  };
-
-  const handleDeleteCall = async (callId: number) => {
-    try {
-      const res = await authFetch(`/api/recordings/${callId}`, { method: 'DELETE' });
-      if (res.ok) {
-        setCalls((prev) => prev.filter((c) => c.id !== callId));
-        setTimelineTransmissions((prev) => prev.filter((t) => t.id !== callId));
-        if (selectedCallId === callId) {
-          handleStopPlayback();
-          setSelectedCallId(null);
-        }
-      }
-    } catch {}
-  };
+  const memoizedDongleConfig = useMemo<DongleHardwareConfig>(
+    () => ({
+      ...dongleExtraConfig,
+      rf_gain: rfGain,
+      ppm_offset: ppmOffset,
+      sample_rate: sampleRate,
+    }),
+    [dongleExtraConfig, rfGain, ppmOffset, sampleRate]
+  );
 
   const handleExportClip = async (id?: number) => {
     const targetId = id || selectedCallId;
@@ -997,7 +974,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
         </div>
 
         {/* Center Column: RF Waterfall Monitor + 24h Timeline Scrubber + Playback Deck */}
-        <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden p-2.5 md:p-3 gap-2.5 bg-nvr-bg h-full">
+        <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden p-0 gap-0 bg-nvr-bg h-full">
           {/* Display-Only NovaSDR RF Waterfall Monitor */}
           <div className="flex-1 min-h-[210px] flex flex-col overflow-hidden">
             <WaterfallMonitor
@@ -1060,12 +1037,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
             activeDates={activeDates}
             searchQuery={callSearchQuery}
             onSearchChange={setCallSearchQuery}
-            starredOnly={starredOnly}
-            onToggleStarredOnly={() => setStarredOnly(!starredOnly)}
             onPlay={(call) => handlePlayCall(call.id)}
             onStop={handleStopPlayback}
-            onToggleStar={handleToggleStar}
-            onDeleteCall={handleDeleteCall}
             onSelectCall={handleSelectTransmission}
             onDownload={handleExportClip}
           />
@@ -1085,12 +1058,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
         presets={presets}
         onSavePreset={handleSavePreset}
         onDeletePreset={handleDeletePreset}
-        initialDongleConfig={{
-          ...dongleExtraConfig,
-          rf_gain: rfGain,
-          ppm_offset: ppmOffset,
-          sample_rate: sampleRate,
-        }}
+        initialDongleConfig={memoizedDongleConfig}
         initialStorageSettings={storageSettings}
         initialWaterfallSettings={waterfallBackendSettings}
         diskUsedGB={diskUsedGB}

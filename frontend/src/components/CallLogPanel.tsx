@@ -6,8 +6,6 @@ import {
   Calendar,
   Radio,
   Clock,
-  Star,
-  Trash2,
   Search,
 } from 'lucide-react';
 import { HistoryDatePicker, formatDate } from './HistoryDatePicker';
@@ -37,8 +35,6 @@ export interface CallLogPanelProps {
   playingCallId?: number | null;
   onPlay?: (call: CallLogItem) => void;
   onStop?: () => void;
-  onToggleStar?: (callId: number, nextStarred: boolean) => void;
-  onDeleteCall?: (callId: number) => void;
   onDownload?: (callId: number) => void;
   onSelectCall?: (callId: number) => void;
   currentDate?: string;
@@ -46,8 +42,6 @@ export interface CallLogPanelProps {
   activeDates?: string[];
   searchQuery?: string;
   onSearchChange?: (q: string) => void;
-  starredOnly?: boolean;
-  onToggleStarredOnly?: () => void;
   isLoading?: boolean;
   className?: string;
 }
@@ -79,8 +73,6 @@ export const CallLogPanel: React.FC<CallLogPanelProps> = ({
   playingCallId = null,
   onPlay,
   onStop,
-  onToggleStar,
-  onDeleteCall,
   onDownload,
   onSelectCall,
   currentDate = formatDate(new Date()),
@@ -88,8 +80,6 @@ export const CallLogPanel: React.FC<CallLogPanelProps> = ({
   activeDates,
   searchQuery,
   onSearchChange,
-  starredOnly = false,
-  onToggleStarredOnly,
   isLoading = false,
   className = '',
 }) => {
@@ -143,38 +133,19 @@ export const CallLogPanel: React.FC<CallLogPanelProps> = ({
           </div>
         )}
 
-        {(onSearchChange || onToggleStarredOnly) && (
+        {onSearchChange && (
           <div className="flex items-center gap-1.5">
-            {onSearchChange && (
-              <div className="relative flex-1">
-                <Search className="w-3.5 h-3.5 text-nvr-muted absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="search"
-                  value={searchQuery ?? ''}
-                  onChange={(e) => onSearchChange(e.target.value)}
-                  placeholder="Filter freq or notes..."
-                  aria-label="Search call log"
-                  className="w-full bg-nvr-bg border border-nvr-border focus:border-nvr-accent rounded-inputs pl-7 pr-2 py-1 text-[11px] text-nvr-text placeholder:text-nvr-muted outline-none"
-                />
-              </div>
-            )}
-            {onToggleStarredOnly && (
-              <button
-                type="button"
-                onClick={onToggleStarredOnly}
-                aria-pressed={starredOnly}
-                aria-label="Starred Only"
-                title="Show Starred Calls Only"
-                className={`px-2 py-1 rounded-buttons border text-[11px] font-mono flex items-center gap-1 transition-colors cursor-pointer ${
-                  starredOnly
-                    ? 'bg-nvr-warn/15 border-nvr-warn text-nvr-warn'
-                    : 'bg-nvr-bg border-nvr-border text-nvr-muted hover:text-nvr-text'
-                }`}
-              >
-                <Star className={`w-3 h-3 ${starredOnly ? 'fill-current' : ''}`} />
-                <span>Starred</span>
-              </button>
-            )}
+            <div className="relative flex-1">
+              <Search className="w-3.5 h-3.5 text-nvr-muted absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={searchQuery ?? ''}
+                onChange={(e) => onSearchChange(e.target.value)}
+                placeholder="Filter freq or notes..."
+                aria-label="Search call log"
+                className="w-full bg-nvr-bg border border-nvr-border focus:border-nvr-accent rounded-inputs pl-7 pr-2 py-1 text-[11px] text-nvr-text placeholder:text-nvr-muted outline-none"
+              />
+            </div>
           </div>
         )}
       </div>
@@ -202,7 +173,6 @@ export const CallLogPanel: React.FC<CallLogPanelProps> = ({
           calls.map((call) => {
             const isSelected = selectedCallId === call.id;
             const isPlaying = playingCallId === call.id;
-            const isStarred = Boolean(call.isStarred ?? call.is_starred);
             const duration = (call.durationSec ?? call.duration_sec ?? 0).toFixed(1);
             const peakRssi = (call.peakRssi ?? call.peak_rssi ?? call.peak_rssi_dbfs ?? -60).toFixed(0);
             const timeStr = formatCallTime(call);
@@ -230,25 +200,6 @@ export const CallLogPanel: React.FC<CallLogPanelProps> = ({
                   </div>
 
                   <div className="flex items-center gap-0.5">
-                    {onToggleStar && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onToggleStar(call.id, !isStarred);
-                        }}
-                        aria-label={isStarred ? 'Unstar Call' : 'Star Call'}
-                        title={isStarred ? 'Protected (Click to unstar)' : 'Protect from auto-purge'}
-                        className={`p-1 rounded transition-colors cursor-pointer ${
-                          isStarred
-                            ? 'text-nvr-warn'
-                            : 'text-nvr-muted hover:text-nvr-warn'
-                        }`}
-                      >
-                        <Star className={`w-3.5 h-3.5 ${isStarred ? 'fill-current' : ''}`} />
-                      </button>
-                    )}
-
                     {isPlaying ? (
                       <button
                         type="button"
@@ -289,21 +240,6 @@ export const CallLogPanel: React.FC<CallLogPanelProps> = ({
                     >
                       <Download className="w-3.5 h-3.5" />
                     </button>
-
-                    {onDeleteCall && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDeleteCall(call.id);
-                        }}
-                        aria-label="Delete Call"
-                        title="Delete Recording"
-                        className="p-1 rounded hover:bg-nvr-elevated text-nvr-muted hover:text-nvr-rec transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
                   </div>
                 </div>
 

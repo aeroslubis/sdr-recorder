@@ -177,10 +177,14 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2 NVR)', () => 
     fireEvent.change(colormapSelect, { target: { value: 'inferno' } });
     expect(colormapSelect.value).toBe('inferno');
 
+    // Zoom state pill next to Span is removed; zoom buttons remain interactive
+    expect(screen.queryByTestId('waterfall-view-state')).not.toBeInTheDocument();
+
     // Zoom in visually to 4x so dragging pans the visible window
-    const zoom4Btn = screen.getByRole('button', { name: /4x/i });
+    const zoom1Btn = screen.getByRole('button', { name: '1x' });
+    const zoom4Btn = screen.getByRole('button', { name: '4x' });
     fireEvent.click(zoom4Btn);
-    expect(screen.getByTestId('waterfall-view-state')).toHaveTextContent('4x');
+    expect(zoom4Btn.className).toContain('bg-nvr-accent');
 
     const canvas = screen.getByTestId('waterfall-canvas') as HTMLCanvasElement;
     vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
@@ -200,12 +204,11 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2 NVR)', () => 
     fireEvent.pointerMove(canvas, { clientX: 280, clientY: 150, pointerId: 1 });
     fireEvent.pointerUp(canvas, { clientX: 280, clientY: 150, pointerId: 1 });
 
-    expect(screen.getByTestId('waterfall-view-state')).toHaveTextContent(/Pan/i);
     expect(fetchSpy).not.toHaveBeenCalled();
 
-    // Reset View returns to 1x and 0 pan
+    // Reset View returns active state to 1x
     fireEvent.click(screen.getByRole('button', { name: /reset view/i }));
-    expect(screen.getByTestId('waterfall-view-state')).toHaveTextContent('1x');
+    expect(zoom1Btn.className).toContain('bg-nvr-accent');
   });
 
   test('test_channel_click_activates_multi_frequency_channel_and_subchannel_focus', () => {
