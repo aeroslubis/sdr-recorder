@@ -416,8 +416,11 @@ describe('Task 10: 7-Tab SettingsModal & Single-Screen NVR DashboardLayout', () 
     expect(screen.getByRole('button', { name: /calendar/i })).toBeInTheDocument();
 
     await waitFor(() => {
-      expect(screen.getByText(/CPU 23%/i)).toBeInTheDocument();
+      expect(screen.getByTestId('disk-quota-label')).toHaveTextContent('12.4/100 GB (12%)');
     });
+    expect(screen.queryByText(/STANDBY/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/CPU 23%/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/RAM 48%/i)).not.toBeInTheDocument();
 
     // Trigger WebSocket open and verify auth + set_waterfall messages
     expect(activeSocket).not.toBeNull();

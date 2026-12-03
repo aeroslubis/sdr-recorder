@@ -23,6 +23,23 @@ describe('TopBar', () => {
     // Hardware status has text without duplicate bullet icon
     const hwText = screen.getByText('RTL-SDR ONLINE');
     expect(hwText).toBeInTheDocument();
+
+    // Standby, CPU, and RAM labels must not be rendered
+    expect(screen.queryByText(/STANDBY/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/CPU/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/RAM/i)).not.toBeInTheDocument();
+  });
+
+  test('displays server-reported diskPercent rather than naive used/total division', () => {
+    render(
+      <TopBar
+        diskUsedGB={75.2}
+        diskTotalGB={112.0}
+        diskPercent={71.0}
+      />
+    );
+
+    expect(screen.getByTestId('disk-quota-label')).toHaveTextContent('75.2/112 GB (71%)');
   });
 
   test('clicking admin menu options triggers onOpenSettings with correct tabs', () => {

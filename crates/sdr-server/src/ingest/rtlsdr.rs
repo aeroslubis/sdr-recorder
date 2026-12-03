@@ -16,7 +16,7 @@ use rusqlite::{params, OptionalExtension};
 use sdr_core::config::AppConfig;
 use sdr_core::db::open_connection;
 use sdr_core::dsp::fft::WaterfallProcessor;
-use sdr_core::dsp::iq::u8_iq_to_complex;
+use sdr_core::dsp::iq::{remove_dc_offset, u8_iq_to_complex};
 use sdr_core::dsp::pipeline::{ChannelTelemetry, MultiChannelDsp};
 use sdr_core::dsp::planner::compute_tuner_center;
 use sdr_core::dsp::squelch::SquelchState;
@@ -1088,6 +1088,7 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
                 if iq_buf.is_empty() {
                     continue;
                 }
+                remove_dc_offset(&mut iq_buf);
 
                 let now = Utc::now();
                 let (telemetry, focused_audio, completed) = dsp.process_iq_block(&iq_buf, now);

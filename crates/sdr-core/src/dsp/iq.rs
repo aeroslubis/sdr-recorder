@@ -20,6 +20,26 @@ pub fn u8_iq_to_complex(bytes: &[u8], out: &mut Vec<Complex<f32>>) {
     }
 }
 
+/// Remove block-level DC offset from raw baseband IQ samples before channel DDC mixing.
+pub fn remove_dc_offset(samples: &mut [Complex<f32>]) {
+    if samples.is_empty() {
+        return;
+    }
+    let mut sum_re = 0.0f64;
+    let mut sum_im = 0.0f64;
+    for s in samples.iter() {
+        sum_re += s.re as f64;
+        sum_im += s.im as f64;
+    }
+    let inv_n = 1.0 / samples.len() as f64;
+    let mean_re = (sum_re * inv_n) as f32;
+    let mean_im = (sum_im * inv_n) as f32;
+    for s in samples.iter_mut() {
+        s.re -= mean_re;
+        s.im -= mean_im;
+    }
+}
+
 /// Phase-continuous complex NCO mixer for shifting a sub-channel offset down to baseband.
 #[derive(Debug, Clone, Default)]
 pub struct NcoMixer {

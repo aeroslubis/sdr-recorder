@@ -675,3 +675,48 @@ fn test_ssb_sideband_rejection_wfm_bypass_low_rate_and_max_duration() {
         "max_transmission_sec=1 should split a 2.3s WFM transmission into >=2 segments (got {wfm_splits})"
     );
 }
+
+#[test]
+fn test_tight_12_5khz_nfm_channels_do_not_cross_trigger_recording() {
+    let sample_rate: u32 = 2_048_000;
+    let tuner_center_hz: u64 = 434_635_000;
+    let block_samples: usize = (sample_rate as usize) / 20;
+    let settings = make_settings(100, 150, 100, 300, 1);
+
+    let slots = vec![
+        make_slot(0, "CH1 434.6500", 434_650_000, Modulation::Nfm, -42.0, true),
+        make_slot(1, "CH2 434.6625", 434_662_500, Modulation::Nfm, -42.0, false),
+        make_slot(2, "CH3 434.6750", 434_675_000, Modulation::Nfm, -42.0, false),
+    ];
+
+    let mut dsp = MultiChannelDsp::new(tuner_center_hz, sample_rate, slots, &settings);
+    let mut rng = FastRng(0xFEED_1234_5678_ABCDu64);
+    let mut fm_slot0 = FmSignalGen::new();
+    let t0: DateTime<Utc> = Utc.with_ymd_and_hms(2026, 12, 3, 8, 0, 0).unwrap();
+
+    let mut slot0_rec = false;
+    let mut neighbor_opened = false;
+
+    for b in 0..16 {
+        let mut iq = vec![Complex::new(0.0f32, 0.0f32); block_samples];
+        add_noise(&mut iq, &mut rng, 0.002);
+        fm_slot0.add_to_block(&mut iq, 15_000.0, sample_rate as f64, 0.5, 1_000.0, 2_500.0);
+        let (telem, _, _) = dsp.process_iq_block(&iq, t0 + Duration::milliseconds(b * 50));
+        if b >= 3 {
+            slot0_rec |= telem[0].recording;
+            if telem[1].squelch_open
+                || telem[1].recording
+                || telem[2].squelch_open
+                || telem[2].recording
+            {
+                neighbor_opened = true;
+            }
+        }
+    }
+
+    assert!(slot0_rec, "slot 0 with active modulated NFM signal should record");
+    assert!(
+        !neighbor_opened,
+        "12.5 kHz adjacent NFM slots 1 and 2 must remain CLOSED/IDLE and never trigger REC"
+    );
+}

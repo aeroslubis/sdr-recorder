@@ -443,6 +443,7 @@ export interface SettingsModalProps {
   initialWaterfallSettings?: Partial<WaterfallBackendSettings>;
   diskUsedGB?: number;
   diskTotalGB?: number;
+  diskPercent?: number;
   className?: string;
 }
 
@@ -465,6 +466,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   initialWaterfallSettings,
   diskUsedGB = 14.8,
   diskTotalGB = 100.0,
+  diskPercent: propDiskPercent,
   className = '',
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
@@ -837,7 +839,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  const diskPercent = Math.min(100, Math.round((diskUsedGB / (diskTotalGB || 1)) * 100));
+  const diskPercent =
+    propDiskPercent !== undefined
+      ? Math.max(0, Math.min(100, Math.round(propDiskPercent)))
+      : Math.min(100, Math.round((diskUsedGB / (diskTotalGB || 1)) * 100));
   const activeSampleRate = dongleConfig.sample_rate ?? 2048000;
 
   const tabs: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [

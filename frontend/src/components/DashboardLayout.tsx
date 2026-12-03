@@ -59,7 +59,6 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
   }, [hardwareConnected]);
 
   // Live telemetry, waterfall & audio monitor state
-  const [isRecording, setIsRecording] = useState<boolean>(false);
   const [liveUnsquelched, setLiveUnsquelched] = useState<boolean>(false);
   const liveUnsquelchedRef = useRef<boolean>(false);
   const [waterfallFrame, setWaterfallFrame] = useState<DecodedWaterfallFrame | null>(null);
@@ -102,10 +101,9 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
   const [waterfallBackendSettings, setWaterfallBackendSettings] = useState<
     Partial<WaterfallBackendSettings>
   >({});
-  const [cpuPercent, setCpuPercent] = useState<number | undefined>(undefined);
-  const [ramPercent, setRamPercent] = useState<number | undefined>(undefined);
   const [diskUsedGB, setDiskUsedGB] = useState<number>(0);
   const [diskTotalGB, setDiskTotalGB] = useState<number>(0);
+  const [diskPercent, setDiskPercent] = useState<number | undefined>(undefined);
 
   // Audio player & WebSocket refs
   const audioPlayerRef = useRef<WebAudioPlayer | null>(null);
@@ -223,12 +221,6 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!data) return;
-        if (typeof data.cpu_percent === 'number') {
-          setCpuPercent(data.cpu_percent);
-        }
-        if (typeof data.memory?.percent === 'number') {
-          setRamPercent(data.memory.percent);
-        }
         if (data.storage) {
           const used =
             data.storage.used_gb ??
@@ -238,12 +230,12 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
             (data.storage.total_bytes ? data.storage.total_bytes / 1024 ** 3 : 0);
           setDiskUsedGB(Math.round(used * 10) / 10);
           setDiskTotalGB(Math.round(total * 10) / 10);
+          if (typeof data.storage.percent === 'number') {
+            setDiskPercent(data.storage.percent);
+          }
         }
         if (typeof data.hardware_connected === 'boolean') {
           setHardwareConnected(data.hardware_connected);
-        }
-        if (typeof data.is_recording === 'boolean') {
-          setIsRecording(data.is_recording);
         }
       })
       .catch(() => {});
@@ -279,7 +271,6 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
         if (Array.isArray(data.channels)) setChannels(data.channels);
         if (data.rf_gain !== undefined) setRfGain(data.rf_gain);
         if (data.ppm_offset !== undefined) setPpmOffset(data.ppm_offset);
-        if (typeof data.is_recording === 'boolean') setIsRecording(data.is_recording);
         setDongleExtraConfig({
           device_index: data.device_index,
           gain_mode: data.gain_mode,
@@ -474,14 +465,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
                 setFocusedSlot(msg.focused_slot);
                 focusedSlotRef.current = msg.focused_slot;
               }
-              if (typeof msg.recording === 'boolean') {
-                setIsRecording(msg.recording);
-              }
               if (Array.isArray(msg.channels)) {
                 setChannels(msg.channels);
-                if (msg.channels.some((c) => c.recording)) {
-                  setIsRecording(true);
-                }
               }
             }
           } catch {}
@@ -937,12 +922,10 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
       <TopBar
         frequencyHz={tunerCenterHz}
         activeChannelName={activeChannelName}
-        recording={isRecording}
         hardwareConnected={hardwareConnected}
-        cpuPercent={cpuPercent}
-        ramPercent={ramPercent}
         diskUsedGB={diskUsedGB}
         diskTotalGB={diskTotalGB}
+        diskPercent={diskPercent}
         username={user?.username || 'admin'}
         serverTime={formattedServerTime}
         serverTimezone={serverTzStr}
@@ -1063,6 +1046,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
         initialWaterfallSettings={waterfallBackendSettings}
         diskUsedGB={diskUsedGB}
         diskTotalGB={diskTotalGB}
+        diskPercent={diskPercent}
       />
 
       {/* Warning Popup when No SDR Dongle is Connected */}

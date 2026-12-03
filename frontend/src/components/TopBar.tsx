@@ -9,8 +9,6 @@ import {
   User,
   Sun,
   Moon,
-  Cpu,
-  MemoryStick,
 } from 'lucide-react';
 import { SettingsTab } from './SettingsModal';
 import { useTheme, Theme } from '../context/ThemeContext';
@@ -21,10 +19,9 @@ export interface TopBarProps {
   activeChannelName?: string | null;
   recording?: boolean;
   hardwareConnected?: boolean;
-  cpuPercent?: number;
-  ramPercent?: number;
   diskUsedGB?: number;
   diskTotalGB?: number;
+  diskPercent?: number;
   username?: string;
   serverTime?: string;
   serverTimezone?: string;
@@ -42,12 +39,11 @@ export const TopBar: React.FC<TopBarProps> = ({
   frequencyHz: _frequencyHz = 118200000,
   modulation: _modulation = 'AM',
   activeChannelName = null,
-  recording = false,
+  recording: _recording = false,
   hardwareConnected = true,
-  cpuPercent,
-  ramPercent,
   diskUsedGB = 14.8,
   diskTotalGB = 100,
+  diskPercent: propDiskPercent,
   username = 'admin',
   serverTime,
   serverTimezone,
@@ -95,14 +91,17 @@ export const TopBar: React.FC<TopBarProps> = ({
     }
   };
 
-  const diskPercent = Math.min(100, Math.round((diskUsedGB / (diskTotalGB || 1)) * 100));
+  const diskPercent =
+    propDiskPercent !== undefined
+      ? Math.max(0, Math.min(100, Math.round(propDiskPercent)))
+      : Math.min(100, Math.round((diskUsedGB / (diskTotalGB || 1)) * 100));
 
   return (
     <header
       className={`h-14 sm:h-16 bg-nvr-surface border-b border-nvr-border px-3 sm:px-5 flex items-center justify-between gap-2 select-none ${className}`}
       aria-label="Application Header"
     >
-      {/* Left: Brand Mark, Active Channel Badge & REC Live Indicator */}
+      {/* Left: Brand Mark & Active Channel Badge */}
       <div className="flex items-center gap-2.5 sm:gap-4 min-w-0">
         <div className="flex items-center gap-2 min-w-0">
           <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-nvr-elevated border border-nvr-border flex items-center justify-center shrink-0">
@@ -122,25 +121,9 @@ export const TopBar: React.FC<TopBarProps> = ({
             <span className="truncate">{activeChannelName}</span>
           </div>
         )}
-
-        <div
-          className={`flex items-center gap-1.5 px-2 py-0.5 rounded-pill border text-[11px] font-mono font-semibold shrink-0 ${
-            recording
-              ? 'bg-nvr-rec/15 border-nvr-rec/50 text-nvr-rec'
-              : 'bg-nvr-elevated border-nvr-border text-nvr-muted'
-          }`}
-          title={recording ? 'Active Recording in Progress' : 'Receiver Standby'}
-        >
-          <span
-            className={`w-2 h-2 rounded-full ${
-              recording ? 'bg-nvr-rec animate-pulse' : 'bg-nvr-muted/60'
-            }`}
-          />
-          <span>{recording ? 'REC' : 'STANDBY'}</span>
-        </div>
       </div>
 
-      {/* Right: Hardware LED, CPU/RAM/Disk Telemetry, Clock, Theme, Settings & User */}
+      {/* Right: Hardware LED, Disk Space, Clock, Theme, Settings & User */}
       <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
         {/* Hardware Status LED Pill */}
         <div className="flex items-center gap-1.5 px-2.5 py-1 bg-nvr-elevated border border-nvr-border rounded-pill text-[11px] font-mono">
@@ -154,34 +137,13 @@ export const TopBar: React.FC<TopBarProps> = ({
           </span>
         </div>
 
-        {/* CPU% & RAM% Compact Telemetry Pills */}
-        {cpuPercent !== undefined && (
-          <div
-            className="hidden xl:flex items-center gap-1 px-2.5 py-1 bg-nvr-elevated border border-nvr-border rounded-pill text-[11px] font-mono text-nvr-muted"
-            title={`CPU Usage: ${Math.round(cpuPercent)}%`}
-          >
-            <Cpu className="w-3 h-3 text-nvr-accent" />
-            <span className="text-nvr-text">CPU {Math.round(cpuPercent)}%</span>
-          </div>
-        )}
-
-        {ramPercent !== undefined && (
-          <div
-            className="hidden xl:flex items-center gap-1 px-2.5 py-1 bg-nvr-elevated border border-nvr-border rounded-pill text-[11px] font-mono text-nvr-muted"
-            title={`RAM Usage: ${Math.round(ramPercent)}%`}
-          >
-            <MemoryStick className="w-3 h-3 text-nvr-accent" />
-            <span className="text-nvr-text">RAM {Math.round(ramPercent)}%</span>
-          </div>
-        )}
-
-        {/* Storage Quota Bar + Disk% */}
+        {/* Storage Quota Bar + Accurate Disk Label */}
         <div
-          className="hidden md:flex items-center gap-2 px-2.5 py-1.5 bg-nvr-elevated border border-nvr-border rounded-pill shrink-0"
-          title={`Disk Quota: ${diskUsedGB.toFixed(1)} GB / ${Number.isInteger(diskTotalGB) ? diskTotalGB : diskTotalGB.toFixed(1)} GB (${diskPercent}%)`}
+          className="hidden md:flex items-center gap-2 px-2.5 py-1 bg-nvr-elevated border border-nvr-border rounded-pill shrink-0"
+          title={`Disk Space: ${diskUsedGB.toFixed(1)} GiB / ${Number.isInteger(diskTotalGB) ? diskTotalGB : diskTotalGB.toFixed(1)} GiB (${diskPercent}%)`}
         >
           <HardDrive className="w-3.5 h-3.5 text-nvr-muted shrink-0" />
-          <div className="w-16 sm:w-20 h-2 bg-nvr-bg rounded-full overflow-hidden border border-nvr-border shrink-0">
+          <div className="w-14 sm:w-16 h-2 bg-nvr-bg rounded-full overflow-hidden border border-nvr-border shrink-0">
             <div
               data-testid="disk-quota-bar"
               className={`h-full transition-all duration-300 rounded-full ${
@@ -194,6 +156,12 @@ export const TopBar: React.FC<TopBarProps> = ({
               style={{ width: `${diskPercent}%` }}
             />
           </div>
+          <span
+            data-testid="disk-quota-label"
+            className="text-[11px] font-mono text-nvr-text whitespace-nowrap"
+          >
+            {diskUsedGB.toFixed(1)}/{Number.isInteger(diskTotalGB) ? diskTotalGB : diskTotalGB.toFixed(1)} GB ({diskPercent}%)
+          </span>
         </div>
 
         {/* Server Clock + Timezone Pill */}

@@ -422,9 +422,9 @@ impl ChannelDemodulator {
         let (target_iq_rate, r1_min, stage2_cutoff, stage2_taps): (u32, u32, f64, usize) =
             match modulation {
                 Modulation::Wfm => (WFM_IQ_RATE, 480_000, 90_000.0, 48),
-                Modulation::Nfm => (NARROW_IQ_RATE, 192_000, 17_500.0, 96),
+                Modulation::Nfm => (NARROW_IQ_RATE, 192_000, 12_000.0, 128),
                 Modulation::Am | Modulation::Usb | Modulation::Lsb => {
-                    (NARROW_IQ_RATE, 192_000, 12_000.0, 96)
+                    (NARROW_IQ_RATE, 192_000, 10_000.0, 128)
                 }
             };
 
@@ -439,7 +439,7 @@ impl ChannelDemodulator {
 
         let engine = match modulation {
             Modulation::Am => DemodEngine::Am {
-                channel_fir: ComplexFirDecim::lowpass(NARROW_IQ_RATE as f64, 5_000.0, 49, 1),
+                channel_fir: ComplexFirDecim::lowpass(NARROW_IQ_RATE as f64, 4_500.0, 97, 1),
                 audio_decim: RealAudioDecimator::new(
                     NARROW_IQ_RATE,
                     AUDIO_SAMPLE_RATE,
@@ -456,7 +456,7 @@ impl ChannelDemodulator {
             Modulation::Nfm => {
                 let deemph_alpha = (1.0 - (-1.0 / (NARROW_IQ_RATE as f64 * 75e-6)).exp()) as f32;
                 DemodEngine::Nfm {
-                    channel_fir: ComplexFirDecim::lowpass(NARROW_IQ_RATE as f64, 12_500.0, 49, 1),
+                    channel_fir: ComplexFirDecim::lowpass(NARROW_IQ_RATE as f64, 6_250.0, 97, 1),
                     audio_decim: RealAudioDecimator::new(
                         NARROW_IQ_RATE,
                         AUDIO_SAMPLE_RATE,

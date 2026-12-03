@@ -504,25 +504,36 @@ fn read_storage_stats(storage_dir: &Path) -> StorageStats {
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let Some(line) = stdout.lines().rev().find(|l| !l.trim().is_empty()) else {
-        return empty_storage_stats();
-    };
+    parse_df_storage_output(&stdout).unwrap_or_else(empty_storage_stats)
+}
+
+fn parse_df_storage_output(stdout: &str) -> Option<StorageStats> {
+    let line = stdout.lines().rev().find(|l| !l.trim().is_empty())?;
     let cols: Vec<&str> = line.split_whitespace().collect();
     if cols.len() < 4 {
-        return empty_storage_stats();
+        return None;
     }
-    let total_bytes = cols[1].parse::<u64>().unwrap_or(0);
-    let used_bytes = cols[2].parse::<u64>().unwrap_or(0);
-    let free_bytes = cols[3].parse::<u64>().unwrap_or(0);
+    let total_bytes = cols[1].parse::<u64>().ok()?;
+    let used_bytes = cols[2].parse::<u64>().ok()?;
+    let free_bytes = cols[3].parse::<u64>().ok()?;
 
-    let gib = 1024.0 * 1024.0 * 1024.0;
-    let percent = if total_bytes > 0 {
+    // Match host `df` Capacity/Use% (used / (used + available)) so ext4 reserved blocks do not skew percentage.
+    let df_percent = cols
+        .get(4)
+        .and_then(|raw| raw.strip_suffix('%'))
+        .and_then(|num| num.parse::<f64>().ok());
+    let usable_bytes = used_bytes.saturating_add(free_bytes);
+    let computed_percent = if usable_bytes > 0 {
+        ((used_bytes as f64 / usable_bytes as f64) * 1000.0).round() / 10.0
+    } else if total_bytes > 0 {
         ((used_bytes as f64 / total_bytes as f64) * 1000.0).round() / 10.0
     } else {
         0.0
     };
+    let percent = df_percent.unwrap_or(computed_percent).clamp(0.0, 100.0);
 
-    StorageStats {
+    let gib = 1024.0 * 1024.0 * 1024.0;
+    Some(StorageStats {
         total_bytes,
         used_bytes,
         free_bytes,
@@ -530,7 +541,7 @@ fn read_storage_stats(storage_dir: &Path) -> StorageStats {
         used_gb: ((used_bytes as f64 / gib) * 10.0).round() / 10.0,
         free_gb: ((free_bytes as f64 / gib) * 10.0).round() / 10.0,
         percent,
-    }
+    })
 }
 
 fn empty_storage_stats() -> StorageStats {
@@ -542,5 +553,23 @@ fn empty_storage_stats() -> StorageStats {
         used_gb: 0.0,
         free_gb: 0.0,
         percent: 0.0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_df_storage_output;
+
+    #[test]
+    fn parse_df_storage_output_matches_host_df_capacity_percent() {
+        let sample = "Filesystem         1-blocks        Used   Available Capacity Mounted on\n\
+                      /dev/sda2      120283103232 80767680512 33358028800      71% /\n";
+        let stats = parse_df_storage_output(sample).expect("parse df output");
+        assert_eq!(stats.total_bytes, 120_283_103_232);
+        assert_eq!(stats.used_bytes, 80_767_680_512);
+        assert_eq!(stats.free_bytes, 33_358_028_800);
+        assert!((stats.percent - 71.0).abs() < 0.01);
+        assert!((stats.total_gb - 112.0).abs() < 0.1);
+        assert!((stats.used_gb - 75.2).abs() < 0.1);
     }
 }

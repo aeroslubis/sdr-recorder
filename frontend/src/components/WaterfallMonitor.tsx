@@ -28,7 +28,7 @@ export interface WaterfallMonitorProps {
   className?: string;
 }
 
-const MAX_HISTORY_ROWS = 240;
+const MAX_HISTORY_ROWS = 2048;
 const RULER_HEIGHT_PX = 20;
 const ZOOM_LEVELS = [1, 2, 4, 8, 16] as const;
 const FPS_OPTIONS = [10, 20, 30] as const;
@@ -313,25 +313,46 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
     }
   }, [drawWaterfall, activeDecodedFrame, minIntervalMs]);
 
-  // Keep canvas resolution synced to container width/height on resize
+  // Keep canvas resolution synced to container width/height on mount & resize
   useEffect(() => {
     const container = containerRef.current;
     const canvas = canvasRef.current;
-    if (!container || !canvas || typeof ResizeObserver === 'undefined') return;
+    if (!container || !canvas) return;
 
-    const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const w = Math.max(320, Math.floor(entry.contentRect.width));
-        const h = Math.max(180, Math.floor(entry.contentRect.height));
-        if (canvas.width !== w || canvas.height !== h) {
-          canvas.width = w;
-          canvas.height = h;
-          latestDrawRef.current();
-        }
+    const syncSize = () => {
+      const rect = container.getBoundingClientRect();
+      const w = Math.max(320, Math.floor(rect.width) || 800);
+      const h = Math.max(180, Math.floor(rect.height) || 300);
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+        latestDrawRef.current();
       }
-    });
-    observer.observe(container);
-    return () => observer.disconnect();
+    };
+
+    syncSize();
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const w = Math.max(320, Math.floor(entry.contentRect.width));
+          const h = Math.max(180, Math.floor(entry.contentRect.height));
+          if (canvas.width !== w || canvas.height !== h) {
+            canvas.width = w;
+            canvas.height = h;
+            latestDrawRef.current();
+          }
+        }
+      });
+      observer.observe(container);
+    }
+
+    window.addEventListener('resize', syncSize);
+    return () => {
+      window.removeEventListener('resize', syncSize);
+      observer?.disconnect();
+    };
   }, []);
 
   const computeFreqAtClientX = useCallback(

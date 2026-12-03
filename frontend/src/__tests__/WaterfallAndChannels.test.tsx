@@ -320,12 +320,10 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2 NVR)', () => 
       <ThemeProvider>
         <TopBar
           activeChannelName="UHF Ops"
-          recording={true}
           hardwareConnected={true}
-          cpuPercent={18}
-          ramPercent={42}
           diskUsedGB={14.8}
           diskTotalGB={100}
+          diskPercent={15}
           serverTime="12:34:56"
           serverTimezone="UTC"
           username="admin"
@@ -334,9 +332,10 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2 NVR)', () => 
     );
 
     expect(screen.getByText(/UHF Ops/i)).toBeInTheDocument();
-    expect(screen.getByText('REC')).toBeInTheDocument();
-    expect(screen.getByText(/CPU 18%/i)).toBeInTheDocument();
-    expect(screen.getByText(/RAM 42%/i)).toBeInTheDocument();
+    expect(screen.getByTestId('disk-quota-label')).toHaveTextContent('14.8/100 GB (15%)');
+    expect(screen.queryByText(/STANDBY/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/CPU/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/RAM/i)).not.toBeInTheDocument();
     expect(document.documentElement.classList.contains('dark')).toBe(true);
 
     const toggleToLight = screen.getByRole('button', { name: /switch to light mode/i });
