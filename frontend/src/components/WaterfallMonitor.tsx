@@ -65,16 +65,12 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
   const zoom = Math.max(1, Math.min(16, settings.waterfallZoom || 1));
   const fps = settings.waterfallFps || 20;
 
-  // Normalized visual pan center [0.0..1.0], where 0.5 = centered on full span
-  const [panCenterRatio, setPanCenterRatio] = useState<number>(0.5);
   const [cursorFreqHz, setCursorFreqHz] = useState<number | null>(null);
-  const [isDragging, setIsDragging] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const historyRef = useRef<DecodedWaterfallFrame[]>([]);
   const autoRangeDbRef = useRef<{ min: number; max: number }>({ min: -105, max: -15 });
-  const dragStartRef = useRef<{ clientX: number; startPanRatio: number } | null>(null);
   const imageDataCacheRef = useRef<{
     canvas: HTMLCanvasElement;
     width: number;
@@ -103,21 +99,8 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
   const effectiveSampleRate =
     sampleRate ?? activeDecodedFrame?.sampleRate ?? 2_048_000;
 
-  // Clamp panCenterRatio whenever zoom changes
-  const clampedPanCenterRatio = useMemo(() => {
-    if (zoom <= 1) return 0.5;
-    const halfSpan = 0.5 / zoom;
-    return Math.max(halfSpan, Math.min(1 - halfSpan, panCenterRatio));
-  }, [zoom, panCenterRatio]);
-
-  useEffect(() => {
-    if (clampedPanCenterRatio !== panCenterRatio) {
-      setPanCenterRatio(clampedPanCenterRatio);
-    }
-  }, [clampedPanCenterRatio, panCenterRatio]);
-
   const visibleSpanRatio = 1 / zoom;
-  const visStartRatio = Math.max(0, clampedPanCenterRatio - visibleSpanRatio / 2);
+  const visStartRatio = Math.max(0, 0.5 - visibleSpanRatio / 2);
   const visEndRatio = Math.min(1, visStartRatio + visibleSpanRatio);
 
   const lastEmittedViewportRef = useRef<{ start: number; end: number } | null>(null);
@@ -430,55 +413,18 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
       if (rect.width <= 0) return null;
       const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
       const visSpanRatio = 1 / zoom;
-      const visStartRatio = Math.max(0, clampedPanCenterRatio - visSpanRatio / 2);
-      const normRatio = visStartRatio + frac * visSpanRatio;
+      const visStart = Math.max(0, 0.5 - visSpanRatio / 2);
+      const normRatio = visStart + frac * visSpanRatio;
       const fullStartHz = effectiveCenterHz - effectiveSampleRate / 2;
       return fullStartHz + normRatio * effectiveSampleRate;
     },
-    [zoom, clampedPanCenterRatio, effectiveCenterHz, effectiveSampleRate]
+    [zoom, effectiveCenterHz, effectiveSampleRate]
   );
 
-  // Strictly visual pan & inspect handlers (NO tuning callback!)
-  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-    dragStartRef.current = {
-      clientX: e.clientX,
-      startPanRatio: clampedPanCenterRatio,
-    };
-    setIsDragging(true);
-    const freq = computeFreqAtClientX(e.clientX);
-    if (freq !== null) setCursorFreqHz(freq);
-  };
-
+  // Strictly display-only frequency cursor inspection (panning with mouse drag disabled)
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const freq = computeFreqAtClientX(e.clientX);
     if (freq !== null) setCursorFreqHz(freq);
-
-    if (!dragStartRef.current) return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    if (rect.width <= 0) return;
-
-    const deltaX = e.clientX - dragStartRef.current.clientX;
-    const visibleSpanRatio = 1 / zoom;
-    const deltaRatio = -(deltaX / rect.width) * visibleSpanRatio;
-    const halfSpan = visibleSpanRatio / 2;
-    const nextRatio = Math.max(
-      halfSpan,
-      Math.min(1 - halfSpan, dragStartRef.current.startPanRatio + deltaRatio)
-    );
-    setPanCenterRatio(nextRatio);
-  };
-
-  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    dragStartRef.current = null;
-    setIsDragging(false);
-    try {
-      e.currentTarget.releasePointerCapture?.(e.pointerId);
-    } catch {
-      // ignore
-    }
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
@@ -494,7 +440,6 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
 
   const handleResetView = () => {
     updateSettings({ waterfallZoom: 1 });
-    setPanCenterRatio(0.5);
     setCursorFreqHz(null);
   };
 
@@ -698,16 +643,11 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
           data-testid="waterfall-canvas"
           width={800}
           height={300}
-          onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
           onPointerLeave={() => setCursorFreqHz(null)}
           onDoubleClick={handleResetView}
           onWheel={handleWheel}
-          className={`w-full h-full block ${
-            zoom > 1 ? (isDragging ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-crosshair'
-          }`}
+          className="w-full h-full block cursor-crosshair"
           aria-label="RF Waterfall Display Canvas"
         />
 

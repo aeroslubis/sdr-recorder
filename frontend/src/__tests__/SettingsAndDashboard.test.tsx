@@ -416,7 +416,8 @@ describe('Task 10: 7-Tab SettingsModal & Single-Screen NVR DashboardLayout', () 
     expect(screen.getByRole('button', { name: /calendar/i })).toBeInTheDocument();
 
     await waitFor(() => {
-      expect(screen.getByTestId('disk-quota-label')).toHaveTextContent('12.4/100 GB (12%)');
+      expect(screen.queryByTestId('disk-quota-label')).not.toBeInTheDocument();
+      expect(screen.getByTestId('disk-quota-bar')).toHaveStyle({ width: '12%' });
     });
     expect(screen.queryByText(/STANDBY/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/CPU 23%/i)).not.toBeInTheDocument();

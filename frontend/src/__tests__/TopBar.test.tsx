@@ -30,7 +30,7 @@ describe('TopBar', () => {
     expect(screen.queryByText(/RAM/i)).not.toBeInTheDocument();
   });
 
-  test('displays server-reported diskPercent rather than naive used/total division', () => {
+  test('displays server-reported diskPercent as bar only without text details', () => {
     render(
       <TopBar
         diskUsedGB={75.2}
@@ -39,7 +39,8 @@ describe('TopBar', () => {
       />
     );
 
-    expect(screen.getByTestId('disk-quota-label')).toHaveTextContent('75.2/112 GB (71%)');
+    expect(screen.queryByTestId('disk-quota-label')).not.toBeInTheDocument();
+    expect(screen.getByTestId('disk-quota-bar')).toHaveStyle({ width: '71%' });
   });
 
   test('clicking admin menu options triggers onOpenSettings with correct tabs', () => {

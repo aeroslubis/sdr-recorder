@@ -199,11 +199,16 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2 NVR)', () => 
       toJSON: () => ({}),
     });
 
-    // Click and drag canvas visually — must pan/inspect ONLY and trigger ZERO tune/fetch calls
+    // Dragging zoomed canvas must NOT pan/shift the viewport or call fetch
+    const onViewportChange = vi.fn();
+    expect(canvas.className).toContain('cursor-crosshair');
+    expect(canvas.className).not.toContain('cursor-grab');
+
     fireEvent.pointerDown(canvas, { clientX: 400, clientY: 150, pointerId: 1 });
     fireEvent.pointerMove(canvas, { clientX: 280, clientY: 150, pointerId: 1 });
     fireEvent.pointerUp(canvas, { clientX: 280, clientY: 150, pointerId: 1 });
 
+    expect(onViewportChange).not.toHaveBeenCalled();
     expect(fetchSpy).not.toHaveBeenCalled();
 
     // Reset View returns active state to 1x
@@ -332,7 +337,8 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2 NVR)', () => 
     );
 
     expect(screen.queryByText(/UHF Ops/i)).not.toBeInTheDocument();
-    expect(screen.getByTestId('disk-quota-label')).toHaveTextContent('14.8/100 GB (15%)');
+    expect(screen.queryByTestId('disk-quota-label')).not.toBeInTheDocument();
+    expect(screen.getByTestId('disk-quota-bar')).toHaveStyle({ width: '15%' });
     expect(screen.queryByText(/STANDBY/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/CPU/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/RAM/i)).not.toBeInTheDocument();
@@ -594,6 +600,12 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2 NVR)', () => 
 
     const canvas = screen.getByTestId('waterfall-canvas');
     fireEvent.wheel(canvas, { deltaY: -100 });
+    expect(onViewportChange).toHaveBeenLastCalledWith(0.25, 0.75);
+
+    // Dragging with the mouse while zoomed must NOT pan or change viewport ratios
+    fireEvent.pointerDown(canvas, { clientX: 300, clientY: 120, pointerId: 2 });
+    fireEvent.pointerMove(canvas, { clientX: 100, clientY: 120, pointerId: 2 });
+    fireEvent.pointerUp(canvas, { clientX: 100, clientY: 120, pointerId: 2 });
     expect(onViewportChange).toHaveBeenLastCalledWith(0.25, 0.75);
 
     rerender(

@@ -127,13 +127,14 @@ export const TopBar: React.FC<TopBarProps> = ({
           </span>
         </div>
 
-        {/* Storage Quota Bar + Accurate Disk Label */}
+        {/* Storage Quota Bar Only */}
         <div
-          className="hidden md:flex items-center gap-2 px-2.5 py-1 bg-nvr-elevated border border-nvr-border rounded-pill shrink-0"
-          title={`Disk Space: ${diskUsedGB.toFixed(1)} GiB / ${Number.isInteger(diskTotalGB) ? diskTotalGB : diskTotalGB.toFixed(1)} GiB (${diskPercent}%)`}
+          className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 bg-nvr-elevated border border-nvr-border rounded-pill shrink-0"
+          aria-label={`Disk Usage ${diskPercent}%`}
+          title={`Disk Usage: ${diskPercent}%`}
         >
           <HardDrive className="w-3.5 h-3.5 text-nvr-muted shrink-0" />
-          <div className="w-14 sm:w-16 h-2 bg-nvr-bg rounded-full overflow-hidden border border-nvr-border shrink-0">
+          <div className="w-16 sm:w-20 h-2 bg-nvr-bg rounded-full overflow-hidden border border-nvr-border shrink-0">
             <div
               data-testid="disk-quota-bar"
               className={`h-full transition-all duration-300 rounded-full ${
@@ -146,12 +147,6 @@ export const TopBar: React.FC<TopBarProps> = ({
               style={{ width: `${diskPercent}%` }}
             />
           </div>
-          <span
-            data-testid="disk-quota-label"
-            className="text-[11px] font-mono text-nvr-text whitespace-nowrap"
-          >
-            {diskUsedGB.toFixed(1)}/{Number.isInteger(diskTotalGB) ? diskTotalGB : diskTotalGB.toFixed(1)} GB ({diskPercent}%)
-          </span>
         </div>
 
         {/* Server Clock + Timezone Pill */}
