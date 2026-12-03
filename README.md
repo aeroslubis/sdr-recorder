@@ -1,7 +1,7 @@
 # SDR-Recorder NVR v2
 
 <p align="center">
-  <img src="docs/assets/logo.jpg" alt="SDR-Recorder Logo" width="200" style="border-radius: 20px; box-shadow: 0 4px 20px rgba(0, 136, 204, 0.25);" />
+  <img src="docs/assets/logo.svg" alt="SDR-Recorder Logo" width="140" />
 </p>
 
 Single-binary **Rust + React** 24/7 radio monitoring and recording NVR for RTL-SDR (`Airband` & `VHF/UHF`). Captures wideband IQ continuously, demodulates and records up to 3 sub-channels concurrently with squelch pre-roll, and serves an embedded Web UI for live audio, RF waterfall monitoring, and 24-hour timeline playback.
@@ -13,7 +13,7 @@ Single-binary **Rust + React** 24/7 radio monitoring and recording NVR for RTL-S
 - **Single Binary (`sdr-recorder`):** Axum + Tokio server with bundled SQLite (`WAL` mode) and compiled React SPA embedded via `rust-embed`. No Python or Node.js runtime is needed to run the built binary.
 - **Wideband DSP Engine (`crates/sdr-core`):** Streams `2.048 MSPS` (default) from `rtl_sdr` and feeds:
   - **1–3 Concurrent Sub-Channels (`AM`, `NFM`, `WFM`, `USB`, `LSB`):** Independent NCO frequency shifting, CIC-3 + polyphase FIR decimation, hybrid squelch, pre-roll ring buffer, and auto-focus to the active speaking channel.
-  - **NovaSDR-Style RF Waterfall:** 4-term Blackman-Harris FFT (`4096–65536`), server-side zoom slicing (`1x–16x`), `zstd` frame compression, percentile auto-range, ADC clipping detection, and automatic FFT sleep when no WebUI client is connected.
+  - **RF Waterfall:** 4-term Blackman-Harris FFT (`4096–65536`), server-side zoom slicing (`1x–16x`), `zstd` frame compression, percentile auto-range, ADC clipping detection, and automatic FFT sleep when no WebUI client is connected.
 - **Archiving & Retention:** Pure-Rust `wav` / `flac` (`hound`, `flacenc`) plus optional `opus` / `mp3` via `ffmpeg`. Hourly background retention purges expired unstarred calls while permanently protecting starred recordings (`is_starred = 1`).
 
 ---
@@ -56,7 +56,7 @@ rtl_test -t
 
 ### Option A: Docker Compose (Recommended)
 
-Docker images already include `rtl-sdr`, `ffmpeg`, and the pre-built `sdr-recorder` binary (`scripts/start.sh` is **not** needed):
+Docker images already include `rtl-sdr`, `ffmpeg`, and the pre-built `sdr-recorder` binary:
 
 ```bash
 cp .env.example .env
@@ -93,9 +93,6 @@ docker compose logs -f
    ```bash
    ./target/release/sdr-recorder --host 0.0.0.0 --port 8000
    ```
-
-> **Do you still need `scripts/start.sh`?**
-> **No.** In production (Docker, pre-built binary, or `systemd`), run `./target/release/sdr-recorder` directly. `scripts/start.sh` is only an optional convenience script for source checkouts that auto-builds `frontend/dist` and `target/release/sdr-recorder` if missing (`BUILD_FRONTEND=1`, `BUILD_BACKEND=1`) and then executes `sdr-recorder`.
 
 ### Default Login & CLI Options
 

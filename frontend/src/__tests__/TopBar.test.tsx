@@ -15,8 +15,9 @@ describe('TopBar', () => {
       />
     );
 
-    // Rebranded name
+    // Rebranded name & Concept 1 transparent BrandIcon
     expect(screen.getByText(/\[●\] SDR RECORDER/i)).toBeInTheDocument();
+    expect(screen.getByTestId('brand-icon')).toBeInTheDocument();
     // Does not have NVR
     expect(screen.queryByText(/SDR-NVR/i)).not.toBeInTheDocument();
 

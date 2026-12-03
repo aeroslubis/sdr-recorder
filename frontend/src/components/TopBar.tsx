@@ -1,6 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
-  Radio,
   HardDrive,
   LogOut,
   Sliders,
@@ -10,6 +9,7 @@ import {
   Sun,
   Moon,
 } from 'lucide-react';
+import { BrandIcon } from './BrandIcon';
 import { SettingsTab } from './SettingsModal';
 import { useTheme, Theme } from '../context/ThemeContext';
 
@@ -104,8 +104,8 @@ export const TopBar: React.FC<TopBarProps> = ({
       {/* Left: Brand Mark */}
       <div className="flex items-center gap-2.5 sm:gap-4 min-w-0">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-nvr-elevated border border-nvr-border flex items-center justify-center shrink-0">
-            <Radio className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-nvr-accent" />
+          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-transparent flex items-center justify-center shrink-0">
+            <BrandIcon className="w-6 h-6 sm:w-7 sm:h-7 text-nvr-text" />
           </div>
           <span className="font-semibold text-nvr-text text-sm sm:text-base tracking-tight truncate">
             [●] SDR RECORDER

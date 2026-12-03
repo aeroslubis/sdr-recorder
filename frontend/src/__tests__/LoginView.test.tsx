@@ -5,6 +5,7 @@ describe('LoginView Component', () => {
   test('renders login view with empty credentials and clean sign in button without arrow', () => {
     render(<LoginView onLogin={jest.fn()} />);
     expect(screen.queryByText(/Default credentials/i)).not.toBeInTheDocument();
+    expect(screen.getByTestId('brand-icon')).toBeInTheDocument();
     expect(screen.getByText(/RECORDER/i)).toBeInTheDocument();
     expect(screen.getByText(/Continuous Radio Monitoring & Archiving System/i)).toBeInTheDocument();
     

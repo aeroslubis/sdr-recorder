@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Radio, LogIn, AlertCircle, Lock, User as UserIcon, Sun, Moon, Shield } from 'lucide-react';
+import { LogIn, AlertCircle, Lock, User as UserIcon, Sun, Moon, Shield } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
+import { BrandIcon } from './BrandIcon';
 
 export interface LoginViewProps {
   onLogin?: (username: string, password: string, rememberMe?: boolean) => void | Promise<void | boolean>;
@@ -73,9 +74,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
       {/* NVR Brand Header */}
       <div className="mb-6 text-center">
-        <div className="inline-flex items-center justify-center w-14 h-14 rounded-cards bg-nvr-surface border border-nvr-border shadow-sm mb-3 relative">
-          <div className="absolute inset-0 rounded-cards bg-nvr-accent/15 blur-md pointer-events-none" />
-          <Radio className="w-7 h-7 text-nvr-accent relative z-10" />
+        <div className="inline-flex items-center justify-center w-14 h-14 mb-3 relative">
+          <BrandIcon className="w-12 h-12 text-nvr-text relative z-10" />
         </div>
         <h1 className="text-xl font-semibold tracking-wide text-nvr-text uppercase">
           SDR <span className="text-nvr-accent">RECORDER</span>
