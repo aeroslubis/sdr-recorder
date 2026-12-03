@@ -97,7 +97,6 @@ sdr-recorder/
 │       │                       # HistoryDatePicker, SMeterBar, SettingsModal, NoDeviceModal, LoginView
 │       └── __tests__/          # Vitest component & context test suites
 ├── scripts/
-│   ├── start.sh                # Builds frontend/dist + target/release/sdr-recorder if missing, launches binary
 │   └── build-release.sh        # Builds standalone Linux release tarball + SHA256SUMS.txt
 ├── .github/workflows/
 │   ├── docker-publish.yml      # Tests + multi-stage Docker build & push to ghcr.io
@@ -118,7 +117,7 @@ Runtime data (gitignored) is written under `SDR_STORAGE_DIR` (default `./storage
 ## 3. Entry Points & Core Workflows
 
 ### Entry Points
-- **Single binary (Axum server + embedded `frontend/dist`):** `./target/release/sdr-recorder [--host 0.0.0.0] [--port 8000] [--reset-password]` or `./scripts/start.sh`.
+- **Single binary (Axum server + embedded `frontend/dist`):** `./target/release/sdr-recorder [--host 0.0.0.0] [--port 8000] [--reset-password]`.
 - **Rust development run:** `cargo run --bin sdr-recorder -- [--host 127.0.0.1] [--port 8000]`.
 - **Frontend dev server:** `frontend/src/main.tsx` via `npm run dev` (port `3000`, proxies `/api` and `/ws` to `http://127.0.0.1:8000`).
 - **Docker container:** `CMD ["sdr-recorder"]` (reads `SDR_HOST`, `SDR_PORT`, `SDR_STORAGE_DIR`).
@@ -157,13 +156,10 @@ sudo apt-get update && sudo apt-get install -y build-essential rtl-sdr ffmpeg us
   npm run build
   cd ..
   ```
-- **Build release binary:**
+- **Build & run release binary:**
   ```bash
   cargo build --release --bin sdr-recorder
-  ```
-- **Unified launcher (auto-builds frontend & release binary if missing):**
-  ```bash
-  ./scripts/start.sh
+  ./target/release/sdr-recorder --host 0.0.0.0 --port 8000
   ```
 - **Development mode (2 terminals):**
   ```bash
