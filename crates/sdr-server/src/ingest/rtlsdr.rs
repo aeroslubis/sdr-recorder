@@ -129,8 +129,11 @@ impl IqSource for RtlSdrIqSource {
 
 /// Build CLI arguments for `rtl_sdr` matching Spec Section 5.2.
 pub fn build_rtl_sdr_args(cfg: &RadioConfig, tuner_center_hz: u64) -> Vec<String> {
-    let gain_arg = if cfg.gain_mode.eq_ignore_ascii_case("auto") || cfg.rf_gain <= 0.0 {
+    let gain_arg = if cfg.gain_mode.eq_ignore_ascii_case("auto") {
         "0".to_string()
+    } else if cfg.rf_gain <= 0.05 {
+        // `rtl_sdr -g 0` enables hardware AGC; `0.1` forces manual gain mode and snaps to 0.0 dB.
+        "0.1".to_string()
     } else {
         format!("{:.1}", cfg.rf_gain)
     };
@@ -1157,6 +1160,8 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
     let mut last_waterfall_emit: Option<Instant> = None;
     let mut prev_states: Vec<(u8, bool, bool)> = Vec::new();
     let mut prev_adc_overload = false;
+    let mut overload_streak: u8 = 0;
+    let mut clear_streak: u8 = 0;
     let mut was_waterfall_active = false;
     let mut manual_ignored_open_mask = 0u8;
     let mut last_open_mask = 0u8;
@@ -1165,7 +1170,19 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
         match work {
             DspWork::IqChunk(bytes) => {
                 let clipped_samples = u8_iq_to_complex_with_clip_count(&bytes, &mut iq_buf);
-                let adc_overload = !bytes.is_empty() && (clipped_samples * 200) >= bytes.len();
+                let chunk_clipped = !bytes.is_empty() && (clipped_samples * 200) >= bytes.len();
+                if chunk_clipped {
+                    overload_streak = overload_streak.saturating_add(1);
+                    clear_streak = 0;
+                } else {
+                    clear_streak = clear_streak.saturating_add(1);
+                    overload_streak = 0;
+                }
+                let adc_overload = if prev_adc_overload {
+                    clear_streak < 3
+                } else {
+                    overload_streak >= 3
+                };
                 if iq_buf.is_empty() {
                     continue;
                 }
@@ -1343,6 +1360,9 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
                 dsp = MultiChannelDsp::new(tuner_center_hz, sample_rate, channels, &ctx.settings);
                 dsp.set_focused_slot(ctx.focused_slot);
                 prev_states.clear();
+                prev_adc_overload = false;
+                overload_streak = 0;
+                clear_streak = 0;
                 last_telemetry_emit = None;
                 last_waterfall_emit = None;
                 manual_ignored_open_mask = 0;

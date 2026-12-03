@@ -18,7 +18,7 @@ use sdr_core::models::{
 };
 use sdr_server::app::build_router;
 use sdr_server::auth::create_access_token;
-use sdr_server::ingest::rtlsdr::{IngestEngine, IqSource};
+use sdr_server::ingest::rtlsdr::{build_rtl_sdr_args, IngestEngine, IqSource};
 use sdr_server::state::{AppState, ReceiverController};
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -779,4 +779,27 @@ async fn test_auto_focus_switches_live_audio_and_telemetry_slot_when_secondary_c
         .await
         .expect("join")
         .expect("run_iq_cycle exits cleanly");
+}
+
+#[test]
+fn test_build_rtl_sdr_args_manual_zero_gain_avoids_auto_agc() {
+    let mut cfg = RadioConfig {
+        gain_mode: "manual".to_string(),
+        rf_gain: 0.0,
+        ..Default::default()
+    };
+    let args_zero = build_rtl_sdr_args(&cfg, 118_250_000);
+    let idx = args_zero.iter().position(|a| a == "-g").expect("-g flag");
+    assert_eq!(args_zero[idx + 1], "0.1");
+
+    cfg.rf_gain = 19.7;
+    let args_manual = build_rtl_sdr_args(&cfg, 118_250_000);
+    let idx = args_manual.iter().position(|a| a == "-g").expect("-g flag");
+    assert_eq!(args_manual[idx + 1], "19.7");
+
+    cfg.gain_mode = "auto".to_string();
+    cfg.rf_gain = 0.0;
+    let args_auto = build_rtl_sdr_args(&cfg, 118_250_000);
+    let idx = args_auto.iter().position(|a| a == "-g").expect("-g flag");
+    assert_eq!(args_auto[idx + 1], "0");
 }
