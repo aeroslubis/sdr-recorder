@@ -703,3 +703,80 @@ async fn test_waterfall_pauses_without_subscribers_then_resumes_on_reconnect_wit
         "recording pipeline must record all 3 channels even when waterfall started idle"
     );
 }
+
+#[tokio::test]
+async fn test_auto_focus_switches_live_audio_and_telemetry_slot_when_secondary_channel_speaks() {
+    let (_dir, config, radio_cfg, slots, settings) = setup_test_env();
+    let subs: Vec<SubChannelConfig> = slots
+        .iter()
+        .map(|s| SubChannelConfig {
+            name: Some(s.name.clone()),
+            frequency_hz: s.frequency_hz,
+            modulation: s.modulation,
+            squelch_threshold: Some(s.squelch_threshold),
+        })
+        .collect();
+    let tuner_center_hz = compute_tuner_center(&subs, radio_cfg.sample_rate).expect("tuner center");
+
+    let engine = Arc::new(IngestEngine::new(
+        config.clone(),
+        radio_cfg.clone(),
+        slots.clone(),
+        settings,
+    ));
+    let mut live_rx = engine.subscribe_live();
+
+    // Only secondary slot 1 (434.750 MHz) transmits while initial focused slot 0 stays silent.
+    let source = SyntheticIqSource::new_three_channel_fm(
+        tuner_center_hz,
+        radio_cfg.sample_rate,
+        &[434_750_000],
+        400,
+        50,
+        Some(Duration::from_millis(20)),
+    );
+
+    let ingest_engine = Arc::clone(&engine);
+    let ingest_task =
+        tokio::spawn(async move { ingest_engine.run_iq_cycle(Box::new(source)).await });
+
+    let mut saw_focused_slot_1_telem = false;
+    let mut saw_audio_slot_1 = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+    while !(saw_focused_slot_1_telem && saw_audio_slot_1) {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match tokio::time::timeout(remaining, live_rx.recv()).await {
+            Ok(Ok(sdr_server::ws::LiveBroadcastEvent::Telemetry(json_str))) => {
+                let val: Value = serde_json::from_str(&json_str).expect("valid telemetry json");
+                if val["hardware_connected"] == true && val["focused_slot"] == 1 {
+                    saw_focused_slot_1_telem = true;
+                }
+            }
+            Ok(Ok(sdr_server::ws::LiveBroadcastEvent::Audio { slot, frame, .. })) => {
+                if slot == 1 && frame.first().copied() == Some(0x01) && frame.get(1).copied() == Some(1) {
+                    saw_audio_slot_1 = true;
+                }
+            }
+            Ok(Ok(_)) => {}
+            _ => break,
+        }
+    }
+    drop(live_rx);
+
+    assert!(
+        saw_focused_slot_1_telem,
+        "telemetry focused_slot must auto-switch to active secondary slot 1"
+    );
+    assert!(
+        saw_audio_slot_1,
+        "binary 0x01 live audio must auto-switch to active secondary slot 1"
+    );
+
+    ingest_task
+        .await
+        .expect("join")
+        .expect("run_iq_cycle exits cleanly");
+}

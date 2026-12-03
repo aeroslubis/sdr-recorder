@@ -96,6 +96,25 @@ impl WaterfallProcessor {
         self.pending.clear();
     }
 
+    /// Buffer incoming IQ samples while throttled without running FFT or compression, keeping at most
+    /// the most recent `fft_size` samples so the next emitted frame reflects live RF cleanly.
+    pub fn buffer_iq_bounded(&mut self, iq: &[Complex<f32>]) {
+        if self.fft_size == 0 || iq.is_empty() {
+            return;
+        }
+        if iq.len() >= self.fft_size {
+            self.pending.clear();
+            let start = iq.len() - self.fft_size;
+            self.pending.extend_from_slice(&iq[start..]);
+            return;
+        }
+        self.pending.extend_from_slice(iq);
+        if self.pending.len() > self.fft_size {
+            let excess = self.pending.len() - self.fft_size;
+            self.pending.drain(..excess);
+        }
+    }
+
     /// Reconfigure FFT geometry, brightness offset, and `zstd` compression settings.
     pub fn reconfigure(
         &mut self,

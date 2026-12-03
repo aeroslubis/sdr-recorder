@@ -68,44 +68,79 @@ impl Cic3Decimator {
         }
     }
 
-    fn process(&mut self, input: &[Complex<f32>], out: &mut Vec<Complex<f32>>) {
+    fn process_mixed(
+        &mut self,
+        input: &[Complex<f32>],
+        mixer: &mut NcoMixer,
+        offset_hz: f64,
+        sample_rate: f64,
+        out: &mut Vec<Complex<f32>>,
+    ) {
         out.clear();
+        if input.is_empty() {
+            return;
+        }
         if self.decim <= 1 {
-            out.extend_from_slice(input);
+            out.reserve(input.len());
+            mixer.for_each_mixed(input, offset_hz, sample_rate, |re, im| {
+                out.push(Complex::new(re, im));
+            });
             return;
         }
         out.reserve(input.len() / self.decim + 1);
 
-        for sample in input {
-            let mut xr = (sample.re as f64 * CIC_INPUT_SCALE).round() as i64;
-            let mut xi = (sample.im as f64 * CIC_INPUT_SCALE).round() as i64;
-            for k in 0..3 {
-                xr = self.int_re[k].wrapping_add(xr);
-                self.int_re[k] = xr;
-                xi = self.int_im[k].wrapping_add(xi);
-                self.int_im[k] = xi;
-            }
+        let scale = CIC_INPUT_SCALE as f32;
+        let decim = self.decim;
+        let inv_gain = self.inv_gain;
+        let mut phase = self.phase;
+        let mut int_re = self.int_re;
+        let mut int_im = self.int_im;
+        let mut comb_re = self.comb_re;
+        let mut comb_im = self.comb_im;
 
-            self.phase += 1;
-            if self.phase == self.decim {
-                self.phase = 0;
+        mixer.for_each_mixed(input, offset_hz, sample_rate, |re, im| {
+            let mut xr = (re * scale) as i64;
+            let mut xi = (im * scale) as i64;
+            int_re[0] = int_re[0].wrapping_add(xr);
+            xr = int_re[0];
+            int_re[1] = int_re[1].wrapping_add(xr);
+            xr = int_re[1];
+            int_re[2] = int_re[2].wrapping_add(xr);
+            xr = int_re[2];
+
+            int_im[0] = int_im[0].wrapping_add(xi);
+            xi = int_im[0];
+            int_im[1] = int_im[1].wrapping_add(xi);
+            xi = int_im[1];
+            int_im[2] = int_im[2].wrapping_add(xi);
+            xi = int_im[2];
+
+            phase += 1;
+            if phase == decim {
+                phase = 0;
                 let mut dr = xr;
                 let mut di = xi;
                 for k in 0..3 {
-                    let prev_r = self.comb_re[k];
-                    self.comb_re[k] = dr;
+                    let prev_r = comb_re[k];
+                    comb_re[k] = dr;
                     dr = dr.wrapping_sub(prev_r);
 
-                    let prev_i = self.comb_im[k];
-                    self.comb_im[k] = di;
+                    let prev_i = comb_im[k];
+                    comb_im[k] = di;
                     di = di.wrapping_sub(prev_i);
                 }
                 out.push(Complex::new(
-                    (dr as f64 * self.inv_gain) as f32,
-                    (di as f64 * self.inv_gain) as f32,
+                    (dr as f64 * inv_gain) as f32,
+                    (di as f64 * inv_gain) as f32,
                 ));
             }
-        }
+        });
+
+        self.phase = phase;
+        self.int_re = int_re;
+        self.int_im = int_im;
+        self.comb_re = comb_re;
+        self.comb_im = comb_im;
     }
 }
 
@@ -401,7 +436,6 @@ pub struct ChannelDemodulator {
     resampler: PolyphaseResampler,
     engine: DemodEngine,
     last_rf_rssi_dbfs: f32,
-    scratch_iq: Vec<Complex<f32>>,
     scratch_cic: Vec<Complex<f32>>,
     scratch_resamp: Vec<Complex<f32>>,
     scratch_chan: Vec<Complex<f32>>,
@@ -509,7 +543,6 @@ impl ChannelDemodulator {
             resampler,
             engine,
             last_rf_rssi_dbfs: MIN_DBFS_FLOOR,
-            scratch_iq: Vec::new(),
             scratch_cic: Vec::new(),
             scratch_resamp: Vec::new(),
             scratch_chan: Vec::new(),
@@ -526,15 +559,13 @@ impl ChannelDemodulator {
             };
         }
 
-        self.scratch_iq.clear();
-        self.scratch_iq.extend_from_slice(iq);
-        self.mixer.mix_inplace(
-            &mut self.scratch_iq,
+        self.cic.process_mixed(
+            iq,
+            &mut self.mixer,
             self.offset_hz,
             self.sample_rate as f64,
+            &mut self.scratch_cic,
         );
-
-        self.cic.process(&self.scratch_iq, &mut self.scratch_cic);
         self.resampler
             .process(&self.scratch_cic, &mut self.scratch_resamp);
 

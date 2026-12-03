@@ -16,7 +16,7 @@ use rusqlite::{params, OptionalExtension};
 use sdr_core::config::AppConfig;
 use sdr_core::db::open_connection;
 use sdr_core::dsp::fft::WaterfallProcessor;
-use sdr_core::dsp::iq::{remove_dc_offset, u8_iq_to_complex};
+use sdr_core::dsp::iq::{remove_dc_offset, u8_iq_to_complex_with_clip_count};
 use sdr_core::dsp::pipeline::{ChannelTelemetry, MultiChannelDsp};
 use sdr_core::dsp::planner::compute_tuner_center;
 use sdr_core::dsp::squelch::SquelchState;
@@ -687,11 +687,20 @@ impl IngestEngine {
                         }
                         Ok(n) => {
                             pending.extend_from_slice(&read_buf[..n]);
-                            while pending.len() >= chunk_bytes {
-                                let block: Vec<u8> = pending.drain(..chunk_bytes).collect();
-                                if dsp_tx.send(DspWork::IqChunk(block)).await.is_err() {
-                                    break 'iq_loop;
+                            if pending.len() >= chunk_bytes {
+                                let mut offset = 0usize;
+                                while pending.len() - offset >= chunk_bytes {
+                                    let block = pending[offset..offset + chunk_bytes].to_vec();
+                                    offset += chunk_bytes;
+                                    if dsp_tx.send(DspWork::IqChunk(block)).await.is_err() {
+                                        break 'iq_loop;
+                                    }
                                 }
+                                let rem = pending.len() - offset;
+                                if rem > 0 {
+                                    pending.copy_within(offset.., 0);
+                                }
+                                pending.truncate(rem);
                             }
                         }
                         Err(err) => {
@@ -1149,20 +1158,38 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
     let mut prev_states: Vec<(u8, bool, bool)> = Vec::new();
     let mut prev_adc_overload = false;
     let mut was_waterfall_active = false;
+    let mut manual_ignored_open_mask = 0u8;
+    let mut last_open_mask = 0u8;
 
     while let Some(work) = rx.blocking_recv() {
         match work {
             DspWork::IqChunk(bytes) => {
-                let clipped_samples = bytes.iter().filter(|&&b| b == 0 || b == 255).count();
+                let clipped_samples = u8_iq_to_complex_with_clip_count(&bytes, &mut iq_buf);
                 let adc_overload = !bytes.is_empty() && (clipped_samples * 200) >= bytes.len();
-                u8_iq_to_complex(&bytes, &mut iq_buf);
                 if iq_buf.is_empty() {
                     continue;
                 }
                 remove_dc_offset(&mut iq_buf);
 
                 let now = Utc::now();
-                let (telemetry, focused_audio, completed) = dsp.process_iq_block(&iq_buf, now);
+                let (telemetry, focused_audio, completed, focus_changed) = dsp
+                    .process_iq_block_auto_focus(
+                        &iq_buf,
+                        now,
+                        ctx.slots.len() > 1,
+                        &mut manual_ignored_open_mask,
+                    );
+                if focus_changed {
+                    ctx.focused_slot = dsp.focused_slot();
+                }
+
+                let mut open_mask = 0u8;
+                for t in &telemetry {
+                    if t.squelch_open && t.slot < 8 {
+                        open_mask |= 1u8 << t.slot;
+                    }
+                }
+                last_open_mask = open_mask;
 
                 for tx in completed {
                     let _ = writer_tx.send((tx, ctx.settings.audio_format.clone()));
@@ -1171,21 +1198,23 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
                 let has_ws_subscribers = ctx.live_tx.receiver_count() > 0;
                 if has_ws_subscribers {
                     was_waterfall_active = true;
-                    // Feed WaterfallProcessor only when at least one WebSocket client is attached;
-                    // throttle emission to configured waterfall_fps.
-                    let wf_frame =
-                        waterfall.process_block(&iq_buf, ctx.tuner_center_hz, ctx.sample_rate);
-                    if let Some(frame) = wf_frame {
-                        let min_interval = waterfall_min_interval(ctx.settings.waterfall_fps);
-                        let emit_wf = last_waterfall_emit
-                            .map(|t| t.elapsed() >= min_interval)
-                            .unwrap_or(true);
-                        if emit_wf {
+                    let min_interval = waterfall_min_interval(ctx.settings.waterfall_fps);
+                    let emit_wf = last_waterfall_emit
+                        .map(|t| t.elapsed() >= min_interval)
+                        .unwrap_or(true);
+                    if emit_wf {
+                        if let Some(frame) =
+                            waterfall.process_block(&iq_buf, ctx.tuner_center_hz, ctx.sample_rate)
+                        {
                             last_waterfall_emit = Some(Instant::now());
                             let _ = ctx
                                 .live_tx
                                 .send(LiveBroadcastEvent::Waterfall(Arc::new(frame)));
                         }
+                    } else {
+                        // Throttle skipped FFT+zstd work while keeping latest raw IQ bounded
+                        // for low sample rates whose chunk < fft_size.
+                        waterfall.buffer_iq_bounded(&iq_buf);
                     }
                 } else if was_waterfall_active {
                     waterfall.clear_pending();
@@ -1198,7 +1227,8 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
                     .iter()
                     .map(|t| (t.slot, t.squelch_open, t.recording))
                     .collect();
-                let state_changed = cur_states != prev_states || adc_overload != prev_adc_overload;
+                let state_changed =
+                    focus_changed || cur_states != prev_states || adc_overload != prev_adc_overload;
                 prev_states = cur_states;
                 prev_adc_overload = adc_overload;
 
@@ -1207,6 +1237,7 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
                     &telemetry,
                     ctx.tuner_center_hz,
                     adc_overload,
+                    ctx.focused_slot,
                 );
 
                 let emit_telem = has_ws_subscribers
@@ -1252,16 +1283,21 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
             }
             DspWork::SetFocus { slot } => {
                 dsp.set_focused_slot(slot);
-                ctx.focused_slot = slot;
+                ctx.focused_slot = dsp.focused_slot();
+                let bit = if slot < 8 { 1u8 << slot } else { 0 };
+                manual_ignored_open_mask = last_open_mask & !bit;
                 let payload = {
                     let mut guard = ctx.shared.lock().expect("ingest shared lock poisoned");
-                    guard.status.focused_slot = slot;
+                    guard.focused_slot = ctx.focused_slot;
+                    guard.status.focused_slot = ctx.focused_slot;
                     build_telemetry_payload(&guard)
                 };
-                if let Ok(json) = serde_json::to_string(&payload) {
-                    let _ = ctx
-                        .live_tx
-                        .send(LiveBroadcastEvent::Telemetry(Arc::new(json)));
+                if ctx.live_tx.receiver_count() > 0 {
+                    if let Ok(json) = serde_json::to_string(&payload) {
+                        let _ = ctx
+                            .live_tx
+                            .send(LiveBroadcastEvent::Telemetry(Arc::new(json)));
+                    }
                 }
             }
             DspWork::UpdateSettings { settings } => {
@@ -1308,6 +1344,9 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
                 dsp.set_focused_slot(ctx.focused_slot);
                 prev_states.clear();
                 last_telemetry_emit = None;
+                last_waterfall_emit = None;
+                manual_ignored_open_mask = 0;
+                last_open_mask = 0;
             }
             DspWork::FlushAndFinish => {
                 let flushed = dsp.flush_all(Utc::now());
@@ -1330,9 +1369,9 @@ fn update_shared_status_from_telemetry(
     telemetry: &[ChannelTelemetry],
     tuner_center_hz: u64,
     adc_overload: bool,
+    focused_slot: u8,
 ) {
     let mut guard = shared.lock().expect("ingest shared lock poisoned");
-    let focused_slot = guard.focused_slot;
     let focused = telemetry
         .iter()
         .find(|t| t.slot == focused_slot)
@@ -1342,6 +1381,7 @@ fn update_shared_status_from_telemetry(
         guard.status.last_rssi = f64::from(f.squelch_metric_dbfs);
         guard.status.squelch_state = f.state.as_str().to_string();
     }
+    guard.focused_slot = focused_slot;
     guard.status.is_recording = telemetry.iter().any(|t| t.recording);
     guard.status.adc_overload = adc_overload;
     guard.status.tuner_center_hz = Some(tuner_center_hz);

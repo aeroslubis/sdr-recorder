@@ -334,15 +334,35 @@ impl MultiChannelDsp {
         Option<FocusedPcm>,
         Vec<CompletedTransmission>,
     ) {
+        let mut ignored = 0u8;
+        let (telemetry, focused_audio, completed, _) =
+            self.process_iq_block_auto_focus(iq, now, false, &mut ignored);
+        (telemetry, focused_audio, completed)
+    }
+
+    /// Process one wideband IQ block across all armed channels and optionally auto-switch
+    /// `focused_slot` to the strongest active speaking slot when the focused slot is quiet.
+    pub fn process_iq_block_auto_focus(
+        &mut self,
+        iq: &[Complex<f32>],
+        now: DateTime<Utc>,
+        allow_auto_focus: bool,
+        manual_ignored_open_mask: &mut u8,
+    ) -> (
+        Vec<ChannelTelemetry>,
+        Option<FocusedPcm>,
+        Vec<CompletedTransmission>,
+        bool,
+    ) {
         let mut telemetry = Vec::with_capacity(self.channels.len());
-        let mut focused_audio = None;
+        let mut slot_pcms: Vec<(u8, Vec<i16>)> = Vec::with_capacity(self.channels.len());
         let mut completed = Vec::new();
         let noise_density_pwr = self.noise_estimator.estimate_power_per_hz(iq);
 
         for ch in &mut self.channels {
             let (telem, pcm, tx) = ch.process_block(iq, noise_density_pwr, now);
-            if ch.slot == self.focused_slot && !pcm.is_empty() {
-                focused_audio = Some((ch.slot, pcm));
+            if !pcm.is_empty() {
+                slot_pcms.push((ch.slot, pcm));
             }
             if let Some(done) = tx {
                 completed.push(done);
@@ -350,7 +370,48 @@ impl MultiChannelDsp {
             telemetry.push(telem);
         }
 
-        (telemetry, focused_audio, completed)
+        let mut open_mask = 0u8;
+        for t in &telemetry {
+            if t.squelch_open && t.slot < 8 {
+                open_mask |= 1u8 << t.slot;
+            }
+        }
+        *manual_ignored_open_mask &= open_mask;
+
+        let mut focus_changed = false;
+        if allow_auto_focus && telemetry.len() > 1 {
+            let focused_is_open = telemetry
+                .iter()
+                .any(|t| t.slot == self.focused_slot && t.squelch_open);
+            if !focused_is_open {
+                let candidate = telemetry
+                    .iter()
+                    .filter(|t| {
+                        t.squelch_open
+                            && t.slot < 8
+                            && (*manual_ignored_open_mask & (1u8 << t.slot)) == 0
+                    })
+                    .max_by(|a, b| {
+                        a.squelch_metric_dbfs
+                            .total_cmp(&b.squelch_metric_dbfs)
+                            .then_with(|| b.slot.cmp(&a.slot))
+                    })
+                    .map(|t| t.slot);
+
+                if let Some(next_slot) = candidate {
+                    if next_slot != self.focused_slot {
+                        self.focused_slot = next_slot;
+                        focus_changed = true;
+                    }
+                }
+            }
+        }
+
+        let focused_audio = slot_pcms
+            .into_iter()
+            .find(|(slot, _)| *slot == self.focused_slot);
+
+        (telemetry, focused_audio, completed, focus_changed)
     }
 
     /// Flush all open transmissions (for example on IQ stream EOF or hardware disconnect).

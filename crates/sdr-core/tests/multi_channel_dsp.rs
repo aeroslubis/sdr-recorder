@@ -776,3 +776,94 @@ fn test_434_750_850_950_adc_overload_records_only_active_channel() {
         "434.850 and 434.950 MHz empty slots must stay IDLE under wideband desense/clipping"
     );
 }
+
+#[test]
+fn test_multi_channel_auto_focus_switches_to_speaking_slot_and_respects_manual_hold() {
+    let sample_rate: u32 = 2_048_000;
+    let tuner_center_hz: u64 = 434_835_000;
+    let block_samples: usize = (sample_rate as usize) / 20;
+    let settings = make_settings(100, 150, 100, 300, 1);
+
+    let slots = vec![
+        make_slot(0, "CH1 434.750", 434_750_000, Modulation::Nfm, -42.0, true),
+        make_slot(1, "CH2 434.850", 434_850_000, Modulation::Nfm, -42.0, false),
+        make_slot(2, "CH3 434.950", 434_950_000, Modulation::Nfm, -42.0, false),
+    ];
+
+    let mut dsp = MultiChannelDsp::new(tuner_center_hz, sample_rate, slots, &settings);
+    let mut rng = FastRng(0xABCD_1122_3344_5566u64);
+    let mut fm_slot2 = FmSignalGen::new();
+    let mut fm_slot1 = FmSignalGen::new();
+    let t0: DateTime<Utc> = Utc.with_ymd_and_hms(2026, 12, 3, 10, 0, 0).unwrap();
+    let mut manual_ignored_mask = 0u8;
+
+    // Step 1: CH1 (slot 0) silent, CH3 (slot 2 = +115 kHz) transmits -> auto-focus moves 0 -> 2.
+    let mut switched_to_2 = false;
+    for b in 0..8 {
+        let mut iq = vec![Complex::new(0.0f32, 0.0f32); block_samples];
+        add_noise(&mut iq, &mut rng, 0.002);
+        fm_slot2.add_to_block(&mut iq, 115_000.0, sample_rate as f64, 0.4, 1_000.0, 2_500.0);
+        let (telem, focused_audio, _, changed) = dsp.process_iq_block_auto_focus(
+            &iq,
+            t0 + Duration::milliseconds(b * 50),
+            true,
+            &mut manual_ignored_mask,
+        );
+        if changed && dsp.focused_slot() == 2 {
+            switched_to_2 = true;
+            assert!(telem[2].squelch_open);
+            assert_eq!(focused_audio.as_ref().map(|(s, _)| *s), Some(2));
+        }
+    }
+    assert!(switched_to_2, "focus must auto-switch to active CH3 (slot 2)");
+    assert_eq!(dsp.focused_slot(), 2);
+
+    // Step 2: Simulate user manually clicking CH1 (slot 0) while CH3 is still open -> stays on 0.
+    dsp.set_focused_slot(0);
+    manual_ignored_mask = 1u8 << 2;
+    for b in 8..12 {
+        let mut iq = vec![Complex::new(0.0f32, 0.0f32); block_samples];
+        add_noise(&mut iq, &mut rng, 0.002);
+        fm_slot2.add_to_block(&mut iq, 115_000.0, sample_rate as f64, 0.4, 1_000.0, 2_500.0);
+        let (_, focused_audio, _, changed) = dsp.process_iq_block_auto_focus(
+            &iq,
+            t0 + Duration::milliseconds(b * 50),
+            true,
+            &mut manual_ignored_mask,
+        );
+        assert!(!changed, "manual focus must hold while CH3 was already speaking");
+        assert_eq!(dsp.focused_slot(), 0);
+        assert_eq!(focused_audio.as_ref().map(|(s, _)| *s), Some(0));
+    }
+
+    // Step 3: CH3 stops (hang closes), then CH2 (slot 1 = +15 kHz) transmits -> auto-switches to 1.
+    for b in 12..18 {
+        let mut iq = vec![Complex::new(0.0f32, 0.0f32); block_samples];
+        add_noise(&mut iq, &mut rng, 0.002);
+        let _ = dsp.process_iq_block_auto_focus(
+            &iq,
+            t0 + Duration::milliseconds(b * 50),
+            true,
+            &mut manual_ignored_mask,
+        );
+    }
+    assert_eq!(manual_ignored_mask, 0);
+
+    let mut switched_to_1 = false;
+    for b in 18..25 {
+        let mut iq = vec![Complex::new(0.0f32, 0.0f32); block_samples];
+        add_noise(&mut iq, &mut rng, 0.002);
+        fm_slot1.add_to_block(&mut iq, 15_000.0, sample_rate as f64, 0.4, 1_000.0, 2_500.0);
+        let (_, focused_audio, _, _) = dsp.process_iq_block_auto_focus(
+            &iq,
+            t0 + Duration::milliseconds(b * 50),
+            true,
+            &mut manual_ignored_mask,
+        );
+        if dsp.focused_slot() == 1 {
+            switched_to_1 = true;
+            assert_eq!(focused_audio.as_ref().map(|(s, _)| *s), Some(1));
+        }
+    }
+    assert!(switched_to_1, "focus must auto-switch to active CH2 (slot 1)");
+}

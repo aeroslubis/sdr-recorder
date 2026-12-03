@@ -2,22 +2,46 @@
 
 use std::f64::consts::TAU;
 
-use num_complex::{Complex, Complex64};
+use num_complex::Complex;
 
 const INV_127_5: f32 = 1.0 / 127.5;
-const RENORM_MASK: usize = 511;
+const NCO_RESYNC_CHUNK: usize = 4096;
+
+/// Compile-time lookup table mapping unsigned 8-bit RTL-SDR I/Q bytes to `[-1.0, 1.0]` `f32`.
+const U8_TO_F32_LUT: [f32; 256] = {
+    let mut lut = [0.0f32; 256];
+    let mut i = 0;
+    while i < 256 {
+        lut[i] = (i as f32 - 127.5) * INV_127_5;
+        i += 1;
+    }
+    lut
+};
 
 /// Convert interleaved unsigned 8-bit RTL-SDR I/Q bytes into normalized `Complex<f32>` samples.
 ///
 /// Each `[I, Q]` byte pair is mapped via `(b - 127.5) / 127.5`. Any trailing odd byte is ignored.
 pub fn u8_iq_to_complex(bytes: &[u8], out: &mut Vec<Complex<f32>>) {
+    let _ = u8_iq_to_complex_with_clip_count(bytes, out);
+}
+
+/// Convert interleaved unsigned 8-bit RTL-SDR I/Q bytes into `Complex<f32>` using an L1 LUT
+/// while counting clipped rail bytes (`0` or `255`) in the same pass.
+pub fn u8_iq_to_complex_with_clip_count(bytes: &[u8], out: &mut Vec<Complex<f32>>) -> usize {
     out.clear();
-    out.reserve(bytes.len() / 2);
-    for pair in bytes.as_chunks::<2>().0 {
-        let re = (pair[0] as f32 - 127.5) * INV_127_5;
-        let im = (pair[1] as f32 - 127.5) * INV_127_5;
-        out.push(Complex::new(re, im));
+    let pairs = bytes.as_chunks::<2>().0;
+    out.reserve(pairs.len());
+    let mut clipped = 0usize;
+    for pair in pairs {
+        let bi = pair[0];
+        let bq = pair[1];
+        clipped += usize::from(bi == 0 || bi == 255) + usize::from(bq == 0 || bq == 255);
+        out.push(Complex::new(
+            U8_TO_F32_LUT[bi as usize],
+            U8_TO_F32_LUT[bq as usize],
+        ));
     }
+    clipped
 }
 
 /// Remove block-level DC offset from raw baseband IQ samples before channel DDC mixing.
@@ -71,22 +95,71 @@ impl NcoMixer {
         }
 
         let omega = -TAU * offset_hz / sample_rate;
-        let step = Complex64::new(omega.cos(), omega.sin());
-        let (sin_p, cos_p) = self.phase.sin_cos();
-        let mut osc = Complex64::new(cos_p, sin_p);
+        let step = Complex::new(omega.cos() as f32, omega.sin() as f32);
+        let mut base_phase = self.phase;
 
-        for (idx, sample) in samples.iter_mut().enumerate() {
-            let mixed = Complex64::new(sample.re as f64, sample.im as f64) * osc;
-            *sample = Complex::new(mixed.re as f32, mixed.im as f32);
-            osc *= step;
-            if (idx & RENORM_MASK) == RENORM_MASK {
-                let norm = osc.norm();
-                if norm > 0.0 {
-                    osc /= norm;
-                }
+        for chunk in samples.chunks_mut(NCO_RESYNC_CHUNK) {
+            let (sin_p, cos_p) = base_phase.sin_cos();
+            let mut osc = Complex::new(cos_p as f32, sin_p as f32);
+            for sample in chunk.iter_mut() {
+                let re = sample.re * osc.re - sample.im * osc.im;
+                let im = sample.re * osc.im + sample.im * osc.re;
+                sample.re = re;
+                sample.im = im;
+
+                let next_re = osc.re * step.re - osc.im * step.im;
+                let next_im = osc.re * step.im + osc.im * step.re;
+                osc.re = next_re;
+                osc.im = next_im;
             }
+            base_phase = (base_phase + omega * chunk.len() as f64).rem_euclid(TAU);
         }
 
-        self.phase = (self.phase + omega * samples.len() as f64).rem_euclid(TAU);
+        self.phase = base_phase;
+    }
+
+    /// Iterate `&samples` in chunks with exact periodic `f64` phase resync, feeding mixed `(re, im)`
+    /// directly to `sink` in `f32` without intermediate buffer copies.
+    pub fn for_each_mixed<F>(
+        &mut self,
+        samples: &[Complex<f32>],
+        offset_hz: f64,
+        sample_rate: f64,
+        mut sink: F,
+    ) where
+        F: FnMut(f32, f32),
+    {
+        if samples.is_empty() {
+            return;
+        }
+        if sample_rate <= 0.0
+            || !sample_rate.is_finite()
+            || offset_hz == 0.0
+            || !offset_hz.is_finite()
+        {
+            for &s in samples {
+                sink(s.re, s.im);
+            }
+            return;
+        }
+
+        let omega = -TAU * offset_hz / sample_rate;
+        let step = Complex::new(omega.cos() as f32, omega.sin() as f32);
+        let mut base_phase = self.phase;
+
+        for chunk in samples.chunks(NCO_RESYNC_CHUNK) {
+            let (sin_p, cos_p) = base_phase.sin_cos();
+            let mut osc = Complex::new(cos_p as f32, sin_p as f32);
+            for &s in chunk {
+                sink(s.re * osc.re - s.im * osc.im, s.re * osc.im + s.im * osc.re);
+                let next_re = osc.re * step.re - osc.im * step.im;
+                let next_im = osc.re * step.im + osc.im * step.re;
+                osc.re = next_re;
+                osc.im = next_im;
+            }
+            base_phase = (base_phase + omega * chunk.len() as f64).rem_euclid(TAU);
+        }
+
+        self.phase = base_phase;
     }
 }

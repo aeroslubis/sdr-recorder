@@ -1,6 +1,6 @@
 use num_complex::Complex;
 use sdr_core::dsp::fft::WaterfallProcessor;
-use sdr_core::dsp::iq::{u8_iq_to_complex, NcoMixer};
+use sdr_core::dsp::iq::{u8_iq_to_complex, u8_iq_to_complex_with_clip_count, NcoMixer};
 use std::f64::consts::TAU;
 
 fn parse_waterfall_header(frame: &[u8]) -> (u8, u64, u32, f32, f32, u16, u8, &[u8]) {
@@ -272,4 +272,30 @@ fn test_clear_pending_drops_partial_buffer() {
     assert!(proc
         .process_block(&iq[..1500], 145_000_000, sample_rate)
         .is_some());
+}
+
+#[test]
+fn test_u8_iq_to_complex_with_clip_count_and_bounded_buffer() {
+    let raw = [0u8, 255u8, 128u8, 127u8, 255u8, 10u8];
+    let mut out = Vec::new();
+    let clipped = u8_iq_to_complex_with_clip_count(&raw, &mut out);
+    assert_eq!(clipped, 3);
+    assert_eq!(out.len(), 3);
+    assert!((out[0].re + 1.0).abs() < 1e-5);
+    assert!((out[0].im - 1.0).abs() < 1e-5);
+
+    let sample_rate: u32 = 2_048_000;
+    let tone = generate_u8_iq_tone(5000, sample_rate as f64, 100_000.0, 0.4, 0.0, 0.0);
+    let mut iq = Vec::new();
+    u8_iq_to_complex(&tone, &mut iq);
+
+    let mut proc = WaterfallProcessor::new(4096, 1024, 0, false);
+    // Repeatedly buffer boundedly while throttled: must not emit and stays capped at fft_size.
+    proc.buffer_iq_bounded(&iq);
+    proc.buffer_iq_bounded(&iq[..1000]);
+    let frame = proc
+        .process_block(&iq[..3200], 145_000_000, sample_rate)
+        .expect("subsequent process_block emits single bounded frame cleanly");
+    let (_, _, _, _, _, bins_count, _, _) = parse_waterfall_header(&frame);
+    assert_eq!(bins_count, 1024);
 }
