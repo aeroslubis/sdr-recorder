@@ -248,6 +248,10 @@ enum DspWork {
     UpdateSettings {
         settings: SystemSettings,
     },
+    SetWaterfallView {
+        start_ratio: f64,
+        end_ratio: f64,
+    },
     ReconfigureChannels {
         tuner_center_hz: u64,
         sample_rate: u32,
@@ -267,6 +271,7 @@ struct SharedEngineState {
     tuner_center_hz: Option<u64>,
     active_channel_id: Option<i64>,
     active_channel_name: Option<String>,
+    waterfall_view: (f64, f64),
     status: ReceiverStatus,
     active_dsp_tx: Option<mpsc::Sender<DspWork>>,
     rf_generation: u64,
@@ -315,6 +320,7 @@ impl IngestEngine {
             hardware_connected: false,
             is_running: false,
             is_recording: false,
+            adc_overload: false,
             last_rssi: -100.0,
             squelch_state: "CLOSED".to_string(),
             tuner_center_hz,
@@ -335,6 +341,7 @@ impl IngestEngine {
                 tuner_center_hz,
                 active_channel_id,
                 active_channel_name,
+                waterfall_view: (0.0, 1.0),
                 status: initial_status,
                 active_dsp_tx: None,
                 rf_generation: 0,
@@ -584,6 +591,7 @@ impl IngestEngine {
                     center,
                     guard.active_channel_id,
                     guard.active_channel_name.clone(),
+                    guard.waterfall_view,
                 ))
             }
         };
@@ -596,6 +604,7 @@ impl IngestEngine {
             tuner_center_hz,
             active_channel_id,
             active_channel_name,
+            waterfall_view,
         )) = setup
         else {
             source.shutdown().await;
@@ -629,6 +638,7 @@ impl IngestEngine {
             focused_slot,
             active_channel_id,
             active_channel_name,
+            waterfall_view,
         };
 
         let (worker_done_tx, worker_done_rx) = oneshot::channel::<()>();
@@ -729,6 +739,7 @@ impl IngestEngine {
             guard.status.hardware_connected = false;
             guard.status.is_running = false;
             guard.status.is_recording = false;
+            guard.status.adc_overload = false;
             guard.status.squelch_state = "CLOSED".to_string();
             guard.status.last_rssi = -100.0;
             for ch in &mut guard.status.channels {
@@ -1033,6 +1044,32 @@ impl ReceiverController for IngestEngine {
     fn subscribe_live(&self) -> Option<broadcast::Receiver<LiveBroadcastEvent>> {
         Some(self.live_tx.subscribe())
     }
+
+    async fn set_waterfall_view(&self, start_ratio: f64, end_ratio: f64) -> anyhow::Result<()> {
+        let start = start_ratio.clamp(0.0, 1.0);
+        let end = end_ratio.clamp(0.0, 1.0);
+        let (start, end) = if end > start + 1e-4 {
+            (start, end)
+        } else {
+            (0.0, 1.0)
+        };
+
+        let dsp_tx = {
+            let mut guard = self.shared.lock().expect("ingest shared lock poisoned");
+            guard.waterfall_view = (start, end);
+            guard.active_dsp_tx.clone()
+        };
+
+        if let Some(tx) = dsp_tx {
+            let _ = tx
+                .send(DspWork::SetWaterfallView {
+                    start_ratio: start,
+                    end_ratio: end,
+                })
+                .await;
+        }
+        Ok(())
+    }
 }
 
 struct DspWorkerContext {
@@ -1047,6 +1084,7 @@ struct DspWorkerContext {
     focused_slot: u8,
     active_channel_id: Option<i64>,
     active_channel_name: Option<String>,
+    waterfall_view: (f64, f64),
 }
 
 fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
@@ -1096,6 +1134,7 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
             .waterfall_compression
             .eq_ignore_ascii_case("zstd"),
     );
+    waterfall.set_view_range(ctx.waterfall_view.0, ctx.waterfall_view.1);
     let mut dsp = MultiChannelDsp::new(
         ctx.tuner_center_hz,
         ctx.sample_rate,
@@ -1108,10 +1147,13 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
     let mut last_telemetry_emit: Option<Instant> = None;
     let mut last_waterfall_emit: Option<Instant> = None;
     let mut prev_states: Vec<(u8, bool, bool)> = Vec::new();
+    let mut prev_adc_overload = false;
 
     while let Some(work) = rx.blocking_recv() {
         match work {
             DspWork::IqChunk(bytes) => {
+                let clipped_samples = bytes.iter().filter(|&&b| b == 0 || b == 255).count();
+                let adc_overload = !bytes.is_empty() && (clipped_samples * 200) >= bytes.len();
                 u8_iq_to_complex(&bytes, &mut iq_buf);
                 if iq_buf.is_empty() {
                     continue;
@@ -1146,10 +1188,16 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
                     .iter()
                     .map(|t| (t.slot, t.squelch_open, t.recording))
                     .collect();
-                let state_changed = cur_states != prev_states;
+                let state_changed = cur_states != prev_states || adc_overload != prev_adc_overload;
                 prev_states = cur_states;
+                prev_adc_overload = adc_overload;
 
-                update_shared_status_from_telemetry(&ctx.shared, &telemetry, ctx.tuner_center_hz);
+                update_shared_status_from_telemetry(
+                    &ctx.shared,
+                    &telemetry,
+                    ctx.tuner_center_hz,
+                    adc_overload,
+                );
 
                 let emit_telem = state_changed
                     || last_telemetry_emit
@@ -1213,6 +1261,12 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
                 );
                 ctx.settings = settings;
             }
+            DspWork::SetWaterfallView {
+                start_ratio,
+                end_ratio,
+            } => {
+                waterfall.set_view_range(start_ratio, end_ratio);
+            }
             DspWork::ReconfigureChannels {
                 tuner_center_hz,
                 sample_rate,
@@ -1262,6 +1316,7 @@ fn update_shared_status_from_telemetry(
     shared: &Arc<Mutex<SharedEngineState>>,
     telemetry: &[ChannelTelemetry],
     tuner_center_hz: u64,
+    adc_overload: bool,
 ) {
     let mut guard = shared.lock().expect("ingest shared lock poisoned");
     let focused_slot = guard.focused_slot;
@@ -1275,6 +1330,7 @@ fn update_shared_status_from_telemetry(
         guard.status.squelch_state = f.state.as_str().to_string();
     }
     guard.status.is_recording = telemetry.iter().any(|t| t.recording);
+    guard.status.adc_overload = adc_overload;
     guard.status.tuner_center_hz = Some(tuner_center_hz);
     guard.status.focused_slot = focused_slot;
     guard.status.channels = telemetry.to_vec();
@@ -1338,6 +1394,7 @@ fn build_telemetry_payload(guard: &SharedEngineState) -> TelemetryPayload {
         tuner_center_hz: guard.tuner_center_hz,
         sample_rate: guard.radio_config.sample_rate,
         hardware_connected: guard.status.hardware_connected,
+        adc_overload: guard.status.adc_overload,
         focused_slot: guard.focused_slot,
         rf_rssi_dbfs,
         squelch_metric_dbfs,

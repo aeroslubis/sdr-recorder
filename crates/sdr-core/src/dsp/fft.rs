@@ -1,4 +1,4 @@
-//! Pure-Rust Hann-windowed `rustfft` waterfall PSD processor and `0x02` binary frame serializer.
+//! Pure-Rust Blackman-Harris `rustfft` waterfall PSD processor and `0x02` binary frame serializer.
 
 use std::f32::consts::TAU;
 use std::sync::Arc;
@@ -18,25 +18,29 @@ pub const WATERFALL_MAX_DB: f32 = -10.0;
 const WATERFALL_HEADER_LEN: usize = 24;
 const ZSTD_COMPRESSION_LEVEL: i32 = 1;
 const MIN_POWER_EPSILON: f32 = 1e-24;
+const MIN_ZOOM_SPAN_RATIO: f64 = 1.0 / 32.0;
 
-/// Streaming Hann-windowed FFT waterfall processor producing quantized `0x02` frames.
+/// Streaming 4-term Blackman-Harris FFT waterfall processor with power-averaged zoom slicing.
 pub struct WaterfallProcessor {
     fft_size: usize,
     output_bins: usize,
     brightness_offset_db: i32,
     use_zstd: bool,
+    view_start_ratio: f64,
+    view_end_ratio: f64,
     fft: Arc<dyn Fft<f32>>,
     window: Vec<f32>,
+    window_power_norm: f32,
     pending: Vec<Complex<f32>>,
     fft_buf: Vec<Complex<f32>>,
     scratch: Vec<Complex<f32>>,
     power_accum: Vec<f32>,
-    shifted_db: Vec<f32>,
+    shifted_pwr: Vec<f32>,
     quantized: Vec<u8>,
 }
 
 impl WaterfallProcessor {
-    /// Create a new `WaterfallProcessor` with precomputed Hann window and `rustfft` plan.
+    /// Create a new `WaterfallProcessor` with precomputed Blackman-Harris window and `rustfft` plan.
     pub fn new(
         fft_size: usize,
         output_bins: usize,
@@ -47,21 +51,44 @@ impl WaterfallProcessor {
         let planned_size = fft_size.max(1);
         let fft = planner.plan_fft_forward(planned_size);
         let scratch_len = fft.get_inplace_scratch_len();
+        let (window, window_power_norm) = build_blackman_harris_window(fft_size);
 
         Self {
             fft_size,
             output_bins,
             brightness_offset_db,
             use_zstd,
+            view_start_ratio: 0.0,
+            view_end_ratio: 1.0,
             fft,
-            window: build_hann_window(fft_size),
+            window,
+            window_power_norm,
             pending: Vec::with_capacity(fft_size),
             fft_buf: vec![Complex::new(0.0, 0.0); fft_size],
             scratch: vec![Complex::new(0.0, 0.0); scratch_len],
             power_accum: vec![0.0; fft_size],
-            shifted_db: vec![WATERFALL_MIN_DB; fft_size],
+            shifted_pwr: vec![0.0; fft_size],
             quantized: vec![0; output_bins],
         }
+    }
+
+    /// Update the normalized FFT zoom viewport `[start_ratio, end_ratio]` inside `[0.0, 1.0]`.
+    pub fn set_view_range(&mut self, start_ratio: f64, end_ratio: f64) {
+        if !start_ratio.is_finite() || !end_ratio.is_finite() {
+            return;
+        }
+        let mut s = start_ratio.clamp(0.0, 1.0 - MIN_ZOOM_SPAN_RATIO);
+        let mut e = end_ratio.clamp(MIN_ZOOM_SPAN_RATIO, 1.0);
+        if e - s < MIN_ZOOM_SPAN_RATIO {
+            let mid = ((s + e) * 0.5).clamp(
+                MIN_ZOOM_SPAN_RATIO * 0.5,
+                1.0 - MIN_ZOOM_SPAN_RATIO * 0.5,
+            );
+            s = mid - MIN_ZOOM_SPAN_RATIO * 0.5;
+            e = mid + MIN_ZOOM_SPAN_RATIO * 0.5;
+        }
+        self.view_start_ratio = s;
+        self.view_end_ratio = e;
     }
 
     /// Reconfigure FFT geometry, brightness offset, and `zstd` compression settings.
@@ -77,14 +104,16 @@ impl WaterfallProcessor {
             let planned_size = fft_size.max(1);
             self.fft = planner.plan_fft_forward(planned_size);
             let scratch_len = self.fft.get_inplace_scratch_len();
+            let (window, window_power_norm) = build_blackman_harris_window(fft_size);
 
             self.fft_size = fft_size;
-            self.window = build_hann_window(fft_size);
+            self.window = window;
+            self.window_power_norm = window_power_norm;
             self.pending.clear();
             self.fft_buf.resize(fft_size, Complex::new(0.0, 0.0));
             self.scratch.resize(scratch_len, Complex::new(0.0, 0.0));
             self.power_accum.resize(fft_size, 0.0);
-            self.shifted_db.resize(fft_size, WATERFALL_MIN_DB);
+            self.shifted_pwr.resize(fft_size, 0.0);
         }
 
         if self.output_bins != output_bins {
@@ -99,7 +128,7 @@ impl WaterfallProcessor {
     /// Accumulate IQ samples and emit a quantized `0x02` waterfall frame when >= `fft_size` samples are ready.
     ///
     /// Multiple contiguous `fft_size` frames available in the buffer are power-averaged before
-    /// bin-max downsampling to `output_bins` and optional `zstd` compression.
+    /// bin-averaged zoom slicing into `output_bins` and optional `zstd` compression.
     pub fn process_block(
         &mut self,
         iq: &[Complex<f32>],
@@ -122,10 +151,11 @@ impl WaterfallProcessor {
         }
         self.pending.drain(..num_frames * self.fft_size);
 
-        self.compute_shifted_db(num_frames);
-        self.downsample_and_quantize();
+        self.compute_shifted_power(num_frames);
+        let (frame_center_hz, frame_span_hz) =
+            self.downsample_and_quantize(center_freq_hz, sample_rate);
 
-        Some(self.encode_frame(center_freq_hz, sample_rate))
+        Some(self.encode_frame(frame_center_hz, frame_span_hz))
     }
 
     fn accumulate_frame_power(&mut self, frame_idx: usize) {
@@ -152,45 +182,74 @@ impl WaterfallProcessor {
         }
     }
 
-    fn compute_shifted_db(&mut self, num_frames: usize) {
+    fn compute_shifted_power(&mut self, num_frames: usize) {
         let half = self.fft_size / 2;
-        let coherent_norm = self.fft_size as f32 * 0.5;
-        let inv_frames_scale = 1.0 / (num_frames as f32 * coherent_norm * coherent_norm);
-        let offset_db = self.brightness_offset_db as f32;
+        let inv_frames_scale = 1.0 / (num_frames as f32 * self.window_power_norm);
 
         for (shifted_idx, &pwr) in self.power_accum[half..]
             .iter()
             .chain(&self.power_accum[..half])
             .enumerate()
         {
-            let norm_pwr = (pwr * inv_frames_scale).max(MIN_POWER_EPSILON);
-            self.shifted_db[shifted_idx] = 10.0 * norm_pwr.log10() + offset_db;
+            self.shifted_pwr[shifted_idx] = (pwr * inv_frames_scale).max(MIN_POWER_EPSILON);
         }
     }
 
-    fn downsample_and_quantize(&mut self) {
+    fn downsample_and_quantize(&mut self, center_freq_hz: u64, sample_rate: u32) -> (u64, u32) {
+        let n = self.fft_size;
+        let is_full_view =
+            self.view_start_ratio <= 1e-6 && self.view_end_ratio >= 1.0 - 1e-6;
+        let (i0, i1, frame_center_hz, frame_span_hz) = if is_full_view {
+            (0usize, n, center_freq_hz, sample_rate)
+        } else {
+            let i0 = ((self.view_start_ratio * n as f64).floor() as usize).min(n.saturating_sub(1));
+            let i1 = ((self.view_end_ratio * n as f64).ceil() as usize)
+                .max(i0 + 1)
+                .min(n);
+            let actual_start = i0 as f64 / n as f64;
+            let actual_end = i1 as f64 / n as f64;
+            let full_start = center_freq_hz as f64 - (sample_rate as f64) * 0.5;
+            let view_center =
+                full_start + ((actual_start + actual_end) * 0.5) * (sample_rate as f64);
+            let view_span = ((actual_end - actual_start) * sample_rate as f64).round().max(1.0);
+            (i0, i1, view_center.round().max(0.0) as u64, view_span as u32)
+        };
+
+        let visible_bins = (i1 - i0).max(1);
         let db_span = WATERFALL_MAX_DB - WATERFALL_MIN_DB;
+        let offset_db = self.brightness_offset_db as f32;
+
         for out_idx in 0..self.output_bins {
-            let start = (out_idx * self.fft_size / self.output_bins).min(self.fft_size - 1);
-            let end = ((out_idx + 1) * self.fft_size / self.output_bins)
-                .max(start + 1)
-                .min(self.fft_size);
+            let mean_pwr = if visible_bins >= self.output_bins {
+                let start = (i0 + out_idx * visible_bins / self.output_bins).min(i1 - 1);
+                let end = (i0 + (out_idx + 1) * visible_bins / self.output_bins)
+                    .max(start + 1)
+                    .min(i1);
+                let sum_pwr: f32 = self.shifted_pwr[start..end].iter().sum();
+                sum_pwr / (end - start) as f32
+            } else {
+                let pos = i0 as f32
+                    + (out_idx as f32 / (self.output_bins.saturating_sub(1)).max(1) as f32)
+                        * (visible_bins - 1) as f32;
+                let idx0 = (pos.floor() as usize).clamp(i0, i1 - 1);
+                let idx1 = (idx0 + 1).min(i1 - 1);
+                let frac = pos - idx0 as f32;
+                self.shifted_pwr[idx0] * (1.0 - frac) + self.shifted_pwr[idx1] * frac
+            };
 
-            let peak_db = self.shifted_db[start..end]
-                .iter()
-                .copied()
-                .fold(f32::NEG_INFINITY, f32::max);
-
-            let clamped = if peak_db.is_nan() {
+            let mean_db = 10.0 * mean_pwr.max(MIN_POWER_EPSILON).log10() + offset_db;
+            let clamped = if mean_db.is_nan() {
                 WATERFALL_MIN_DB
             } else {
-                peak_db.clamp(WATERFALL_MIN_DB, WATERFALL_MAX_DB)
+                mean_db.clamp(WATERFALL_MIN_DB, WATERFALL_MAX_DB)
             };
 
             self.quantized[out_idx] = ((clamped - WATERFALL_MIN_DB) / db_span * 255.0)
                 .round()
                 .clamp(0.0, 255.0) as u8;
         }
+
+        (frame_center_hz, frame_span_hz)
     }
 
     fn encode_frame(&self, center_freq_hz: u64, sample_rate: u32) -> Vec<u8> {
@@ -226,12 +285,22 @@ impl WaterfallProcessor {
     }
 }
 
-fn build_hann_window(fft_size: usize) -> Vec<f32> {
+fn build_blackman_harris_window(fft_size: usize) -> (Vec<f32>, f32) {
     if fft_size <= 1 {
-        return vec![1.0; fft_size];
+        return (vec![1.0; fft_size], fft_size.max(1) as f32);
     }
     let n = fft_size as f32;
-    (0..fft_size)
-        .map(|i| 0.5 * (1.0 - (TAU * i as f32 / n).cos()))
-        .collect()
+    let a0 = 0.35875f32;
+    let a1 = 0.48829f32;
+    let a2 = 0.14128f32;
+    let a3 = 0.01168f32;
+    let window: Vec<f32> = (0..fft_size)
+        .map(|i| {
+            let p = TAU * i as f32 / n;
+            a0 - a1 * p.cos() + a2 * (2.0 * p).cos() - a3 * (3.0 * p).cos()
+        })
+        .collect();
+    // Coherent tone normalization matches compute_shifted_power amplitude scaling cleanly.
+    let coherent = n * a0;
+    (window, coherent * coherent)
 }

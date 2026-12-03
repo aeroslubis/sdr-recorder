@@ -415,4 +415,49 @@ describe('SettingsModal (7-Tab v2 NVR)', () => {
       expect(panel.className).toBe(initialClasses);
     });
   });
+
+  test('supports direct numeric PPM Offset input in dongle tab and 65536 FFT size in waterfall tab', async () => {
+    const onSaveDongle = jest.fn().mockResolvedValue(undefined);
+
+    render(
+      <ThemeProvider>
+        <UiSettingsProvider>
+          <SettingsModal
+            isOpen={true}
+            initialTab="dongle"
+            onClose={jest.fn()}
+            onSaveDongle={onSaveDongle}
+            onSaveStorage={jest.fn()}
+            onChangePassword={jest.fn()}
+            presets={[]}
+            onSavePreset={jest.fn()}
+            onDeletePreset={jest.fn()}
+            initialDongleConfig={mockDongleConfig}
+          />
+        </UiSettingsProvider>
+      </ThemeProvider>
+    );
+
+    const ppmNumberInput = screen.getByLabelText(/^PPM Offset$/i) as HTMLInputElement;
+    const ppmSlider = screen.getByLabelText(/Frequency Calibration/i) as HTMLInputElement;
+    expect(ppmNumberInput.type).toBe('number');
+    expect(ppmNumberInput.value).toBe('0');
+
+    fireEvent.change(ppmNumberInput, { target: { value: '-14' } });
+    expect(ppmNumberInput.value).toBe('-14');
+    expect(ppmSlider.value).toBe('-14');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Apply & Reconfigure Dongle/i }));
+    });
+    expect(onSaveDongle).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ppm_offset: -14,
+      })
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: /^waterfall$/i }));
+    const fftSelect = screen.getByLabelText(/^FFT Size$/i) as HTMLSelectElement;
+    expect(Array.from(fftSelect.options).map((o) => o.value)).toContain('65536');
+  });
 });

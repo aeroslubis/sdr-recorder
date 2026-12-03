@@ -314,9 +314,9 @@ fn merge_and_validate_settings(
     let waterfall_fft_size = payload
         .waterfall_fft_size
         .unwrap_or(current.waterfall_fft_size);
-    if !matches!(waterfall_fft_size, 4096 | 8192 | 16384 | 32768) {
+    if !matches!(waterfall_fft_size, 4096 | 8192 | 16384 | 32768 | 65536) {
         return Err(ApiError::bad_request(
-            "waterfall_fft_size must be one of 4096, 8192, 16384, 32768",
+            "waterfall_fft_size must be one of 4096, 8192, 16384, 32768, 65536",
         ));
     }
 

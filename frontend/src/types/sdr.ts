@@ -23,6 +23,7 @@ export interface TelemetryPayload {
   tuner_center_hz: number | null;
   sample_rate: number;
   hardware_connected: boolean;
+  adc_overload?: boolean;
   focused_slot: number;
   rf_rssi_dbfs: number;
   squelch_metric_dbfs: number;

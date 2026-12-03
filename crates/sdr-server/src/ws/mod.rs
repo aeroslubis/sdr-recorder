@@ -33,6 +33,8 @@ pub struct TelemetryPayload {
     pub tuner_center_hz: Option<u64>,
     pub sample_rate: u32,
     pub hardware_connected: bool,
+    #[serde(default)]
+    pub adc_overload: bool,
     pub focused_slot: u8,
     pub rf_rssi_dbfs: f64,
     pub squelch_metric_dbfs: f64,

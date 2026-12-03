@@ -21,6 +21,8 @@ pub struct ReceiverStatus {
     pub hardware_connected: bool,
     pub is_running: bool,
     pub is_recording: bool,
+    #[serde(default)]
+    pub adc_overload: bool,
     pub last_rssi: f64,
     pub squelch_state: String,
     pub tuner_center_hz: Option<u64>,
@@ -36,6 +38,7 @@ impl Default for ReceiverStatus {
             hardware_connected: false,
             is_running: false,
             is_recording: false,
+            adc_overload: false,
             last_rssi: -100.0,
             squelch_state: "CLOSED".to_string(),
             tuner_center_hz: None,
@@ -94,6 +97,11 @@ pub trait ReceiverController: Send + Sync {
     async fn restart(&self, reset_usb: bool) -> anyhow::Result<RestartStatus>;
 
     async fn list_devices(&self) -> Vec<RadioDeviceInfo>;
+
+    /// Update the server-side FFT zoom viewport `[start_ratio, end_ratio]` in `[0.0, 1.0]`.
+    async fn set_waterfall_view(&self, _start_ratio: f64, _end_ratio: f64) -> anyhow::Result<()> {
+        Ok(())
+    }
 
     /// Subscribe to live WebSocket broadcast events (`telemetry`, `0x01` audio, `0x02` waterfall).
     fn subscribe_live(&self) -> Option<broadcast::Receiver<LiveBroadcastEvent>> {
@@ -158,6 +166,7 @@ impl ReceiverController for StubReceiverController {
             hardware_connected: false,
             is_running: false,
             is_recording: false,
+            adc_overload: false,
             last_rssi: -100.0,
             squelch_state: "CLOSED".to_string(),
             tuner_center_hz: guard.tuner_center_hz,

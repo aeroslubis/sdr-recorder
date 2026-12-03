@@ -50,6 +50,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
   const [ppmOffset, setPpmOffset] = useState<number>(0);
   const [dongleExtraConfig, setDongleExtraConfig] = useState<Partial<DongleHardwareConfig>>({});
   const [hardwareConnected, setHardwareConnected] = useState<boolean>(true);
+  const [adcOverload, setAdcOverload] = useState<boolean>(false);
   const [dismissedNoDeviceModal, setDismissedNoDeviceModal] = useState<boolean>(false);
 
   useEffect(() => {
@@ -108,6 +109,10 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
   // Audio player & WebSocket refs
   const audioPlayerRef = useRef<WebAudioPlayer | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const waterfallViewportRef = useRef<{ start_ratio: number; end_ratio: number }>({
+    start_ratio: 0,
+    end_ratio: 1,
+  });
 
   const selectedIntervalRef = useRef<TransmissionInterval | null>(null);
   const chronologicalCallsRef = useRef<CallLogItem[]>([]);
@@ -438,6 +443,16 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
           socket.send(JSON.stringify({ type: 'auth', token: activeToken }));
         }
         socket.send(JSON.stringify({ type: 'set_waterfall', enabled: true }));
+        const vp = waterfallViewportRef.current;
+        if (vp.start_ratio > 0 || vp.end_ratio < 1) {
+          socket.send(
+            JSON.stringify({
+              type: 'set_waterfall_view',
+              start_ratio: vp.start_ratio,
+              end_ratio: vp.end_ratio,
+            })
+          );
+        }
         if (liveUnsquelchedRef.current) {
           socket.send(JSON.stringify({ type: 'set_unsquelched', unsquelched: true }));
         }
@@ -460,6 +475,12 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
               if (msg.sample_rate) setSampleRate(msg.sample_rate);
               if (typeof msg.hardware_connected === 'boolean') {
                 setHardwareConnected(msg.hardware_connected);
+                if (!msg.hardware_connected) {
+                  setAdcOverload(false);
+                }
+              }
+              if (typeof msg.adc_overload === 'boolean') {
+                setAdcOverload(msg.adc_overload);
               }
               if (typeof msg.focused_slot === 'number') {
                 setFocusedSlot(msg.focused_slot);
@@ -967,6 +988,22 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
               channels={channels}
               focusedSlot={focusedSlot}
               hardwareConnected={hardwareConnected}
+              adcOverload={adcOverload}
+              onViewportChange={(startRatio, endRatio) => {
+                waterfallViewportRef.current = {
+                  start_ratio: startRatio,
+                  end_ratio: endRatio,
+                };
+                if (wsRef.current?.readyState === WebSocket.OPEN) {
+                  wsRef.current.send(
+                    JSON.stringify({
+                      type: 'set_waterfall_view',
+                      start_ratio: startRatio,
+                      end_ratio: endRatio,
+                    })
+                  );
+                }
+              }}
             />
           </div>
 

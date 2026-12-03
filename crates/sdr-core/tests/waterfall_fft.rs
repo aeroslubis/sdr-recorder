@@ -210,3 +210,47 @@ fn test_nco_mixer_and_incremental_block_accumulation() {
     assert_eq!(compression, 1);
     assert_eq!(zstd::decode_all(payload2).unwrap().len(), 2048);
 }
+
+#[test]
+fn test_server_side_zoom_slices_full_fft_resolution_without_pixelation() {
+    let sample_rate: u32 = 2_048_000;
+    let center_freq_hz: u64 = 434_835_000;
+    let fft_size: usize = 16_384;
+    let output_bins: usize = 1024;
+    // Tone at 434.750 MHz (-85 kHz from 434.835 MHz center).
+    let raw = generate_u8_iq_tone(fft_size, sample_rate as f64, -85_000.0, 0.4, 0.0, 0.0);
+    let mut iq = Vec::new();
+    u8_iq_to_complex(&raw, &mut iq);
+
+    let mut proc = WaterfallProcessor::new(fft_size, output_bins, 0, false);
+    // Zoom ~16x around -85 kHz (normalized ratio 0.5 - 85_000/2_048_000 ~= 0.4585).
+    proc.set_view_range(0.42725, 0.48975);
+    let frame = proc
+        .process_block(&iq, center_freq_hz, sample_rate)
+        .expect("zoomed frame should emit");
+
+    let (tag, parsed_center, parsed_span, _, _, bins_count, _, payload) =
+        parse_waterfall_header(&frame);
+    assert_eq!(tag, 0x02);
+    assert_eq!(bins_count, 1024);
+    assert!(
+        parsed_span <= 140_000,
+        "zoomed span should narrow to ~128 kHz window (got {parsed_span})"
+    );
+    assert!(
+        parsed_center < center_freq_hz - 60_000,
+        "zoomed center should track -85 kHz viewport (got {parsed_center})"
+    );
+
+    let (max_bin, &max_val) = payload.iter().enumerate().max_by_key(|&(_, v)| v).unwrap();
+    let expected_bin =
+        ((434_750_000.0 - (parsed_center as f64 - parsed_span as f64 * 0.5))
+            / parsed_span as f64
+            * 1024.0)
+            .round() as isize;
+    assert!(
+        (max_bin as isize - expected_bin).abs() <= 4,
+        "zoomed peak expected near bin {expected_bin}, got {max_bin} (val={max_val})"
+    );
+    assert!(max_val > 190, "zoomed carrier peak should remain sharp and strong");
+}

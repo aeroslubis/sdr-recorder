@@ -948,16 +948,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between mb-1.5">
+                  <div className="flex items-center justify-between mb-1.5 gap-3">
                     <label htmlFor="ppm-input" className="text-xs font-medium text-nvr-text">
                       Frequency Calibration (PPM Correction)
                     </label>
-                    <span className="text-xs font-mono text-nvr-accent">
-                      {(dongleConfig.ppm_offset ?? 0) > 0
-                        ? `+${dongleConfig.ppm_offset}`
-                        : dongleConfig.ppm_offset}{' '}
-                      PPM
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <label htmlFor="ppm-offset-input" className="text-[11px] font-mono text-nvr-muted">
+                        PPM Offset
+                      </label>
+                      <input
+                        id="ppm-offset-input"
+                        type="number"
+                        aria-label="PPM Offset"
+                        min={-100}
+                        max={100}
+                        step={1}
+                        value={dongleConfig.ppm_offset ?? 0}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          if (raw === '') {
+                            setDongleConfig({ ...dongleConfig, ppm_offset: 0 });
+                            return;
+                          }
+                          const parsed = parseInt(raw, 10);
+                          if (Number.isFinite(parsed)) {
+                            setDongleConfig({
+                              ...dongleConfig,
+                              ppm_offset: Math.max(-100, Math.min(100, parsed)),
+                            });
+                          }
+                        }}
+                        className="w-16 bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-2 py-1 text-xs font-mono text-right text-nvr-accent outline-none"
+                      />
+                    </div>
                   </div>
                   <input
                     id="ppm-input"
@@ -1373,6 +1396,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <option value={8192}>8192</option>
                       <option value={16384}>16384 (Default)</option>
                       <option value={32768}>32768</option>
+                      <option value={65536}>65536 (High-Res)</option>
                     </select>
                   </div>
 

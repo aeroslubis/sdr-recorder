@@ -25,6 +25,8 @@ export interface WaterfallMonitorProps {
   channels?: ChannelTelemetry[];
   focusedSlot?: number;
   hardwareConnected?: boolean;
+  adcOverload?: boolean;
+  onViewportChange?: (startRatio: number, endRatio: number) => void;
   className?: string;
 }
 
@@ -46,6 +48,8 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
   channels = [],
   focusedSlot: _focusedSlot = 0,
   hardwareConnected = true,
+  adcOverload = false,
+  onViewportChange,
   className = '',
 }) => {
   const { theme } = useTheme();
@@ -112,7 +116,26 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
     }
   }, [clampedPanCenterRatio, panCenterRatio]);
 
-  // Append incoming frame to waterfall history & update auto-range bounds
+  const visibleSpanRatio = 1 / zoom;
+  const visStartRatio = Math.max(0, clampedPanCenterRatio - visibleSpanRatio / 2);
+  const visEndRatio = Math.min(1, visStartRatio + visibleSpanRatio);
+
+  const lastEmittedViewportRef = useRef<{ start: number; end: number } | null>(null);
+  useEffect(() => {
+    if (!onViewportChange) return;
+    const prev = lastEmittedViewportRef.current;
+    if (
+      prev &&
+      Math.abs(prev.start - visStartRatio) < 1e-6 &&
+      Math.abs(prev.end - visEndRatio) < 1e-6
+    ) {
+      return;
+    }
+    lastEmittedViewportRef.current = { start: visStartRatio, end: visEndRatio };
+    onViewportChange(visStartRatio, visEndRatio);
+  }, [visStartRatio, visEndRatio, onViewportChange]);
+
+  // Append incoming frame to waterfall history & update middle-band percentile auto-range bounds
   useEffect(() => {
     if (!activeDecodedFrame || activeDecodedFrame.bins.length === 0) return;
 
@@ -122,24 +145,43 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
       history.length = MAX_HISTORY_ROWS;
     }
 
-    // Update smoothed auto-range estimates from incoming quantized bins
+    // Estimate noise floor from central 85% of the band (20th percentile) to ignore
+    // RTL-SDR passband-edge filter roll-off that would otherwise raise noise into bright colors.
     const { bins, minDb: fMin, maxDb: fMax } = activeDecodedFrame;
     const span = Math.max(1e-6, fMax - fMin);
-    let minByte = 255;
+    const hasFullBandEdges = bins.length >= 16 && zoom <= 1;
+    const sampleStart = hasFullBandEdges ? Math.floor(bins.length * 0.075) : 0;
+    const sampleEnd = hasFullBandEdges ? Math.ceil(bins.length * 0.925) : bins.length;
+    const sampleCount = Math.max(1, sampleEnd - sampleStart);
+
+    const hist = new Uint32Array(256);
+    for (let i = sampleStart; i < sampleEnd; i++) {
+      hist[bins[i]]++;
+    }
     let maxByte = 0;
     for (let i = 0; i < bins.length; i++) {
-      const b = bins[i];
-      if (b < minByte) minByte = b;
-      if (b > maxByte) maxByte = b;
+      if (bins[i] > maxByte) maxByte = bins[i];
     }
-    const sampleMinDb = fMin + (minByte / 255) * span;
+    const targetRank = Math.max(1, Math.ceil(sampleCount * 0.2));
+    let cumulative = 0;
+    let p20Byte = 0;
+    for (let b = 0; b < 256; b++) {
+      cumulative += hist[b];
+      if (cumulative >= targetRank) {
+        p20Byte = b;
+        break;
+      }
+    }
+
+    const p20Db = fMin + (p20Byte / 255) * span;
+    const sampleMinDb = p20Db - 3.0;
     const sampleMaxDb = Math.max(sampleMinDb + 12, fMin + (maxByte / 255) * span);
     const prev = autoRangeDbRef.current;
     autoRangeDbRef.current = {
       min: prev.min * 0.7 + sampleMinDb * 0.3,
       max: prev.max * 0.7 + sampleMaxDb * 0.3,
     };
-  }, [activeDecodedFrame]);
+  }, [activeDecodedFrame, zoom]);
 
   const drawWaterfall = useCallback(() => {
     const canvas = canvasRef.current;
@@ -152,16 +194,13 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
 
     // Theme-aligned palette colors
     const bgCanvas = isLight ? '#f1f5f9' : '#0b0f14';
+    const bgRgb: [number, number, number] = isLight ? [241, 245, 249] : [11, 15, 20];
     const rulerBg = isLight ? '#ffffff' : '#121820';
     const borderCol = isLight ? '#cbd5e1' : '#263242';
     const mutedCol = isLight ? '#475569' : '#94a3b8';
 
     ctx.fillStyle = bgCanvas;
     ctx.fillRect(0, 0, width, height);
-
-    const visibleSpanRatio = 1 / zoom;
-    const visStartRatio = Math.max(0, clampedPanCenterRatio - visibleSpanRatio / 2);
-    const visEndRatio = Math.min(1, visStartRatio + visibleSpanRatio);
 
     const fullStartHz = effectiveCenterHz - effectiveSampleRate / 2;
     const visStartHz = fullStartHz + visStartRatio * effectiveSampleRate;
@@ -192,6 +231,7 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
       }
       const imgData = cached.imageData;
       const pixels = imgData.data;
+      const denomX = Math.max(1, width - 1);
 
       for (let row = 0; row < rowsToDraw; row++) {
         const rowFrame = history[row];
@@ -199,13 +239,41 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
         const binCount = bins.length;
         if (binCount === 0) continue;
 
+        const rowCenterHz =
+          rowFrame.centerFreqHz > 0 ? rowFrame.centerFreqHz : effectiveCenterHz;
+        const rowSpanHz = Math.max(
+          1,
+          rowFrame.sampleRate > 0 ? rowFrame.sampleRate : effectiveSampleRate
+        );
+        const rowStartHz = rowCenterHz - rowSpanHz / 2;
         const rowOffset = row * width * 4;
+
         for (let x = 0; x < width; x++) {
-          const normRatio =
-            visStartRatio + (x / Math.max(1, width - 1)) * (visEndRatio - visStartRatio);
-          const binIdx = Math.max(0, Math.min(binCount - 1, Math.floor(normRatio * (binCount - 1))));
+          const pxFreqHz = visStartHz + (x / denomX) * visSpanHz;
+          const rowRatio = (pxFreqHz - rowStartHz) / rowSpanHz;
+          const pBase = rowOffset + x * 4;
+
+          if (rowRatio < 0 || rowRatio > 1) {
+            pixels[pBase] = bgRgb[0];
+            pixels[pBase + 1] = bgRgb[1];
+            pixels[pBase + 2] = bgRgb[2];
+            pixels[pBase + 3] = 255;
+            continue;
+          }
+
+          let sampleByte: number;
+          if (binCount === 1) {
+            sampleByte = bins[0];
+          } else {
+            const exactIdx = rowRatio * (binCount - 1);
+            const i0 = Math.floor(exactIdx);
+            const i1 = Math.min(binCount - 1, i0 + 1);
+            const frac = exactIdx - i0;
+            sampleByte = bins[i0] + (bins[i1] - bins[i0]) * frac;
+          }
+
           const lutIdx = applyWaterfallDisplayTransform(
-            bins[binIdx],
+            sampleByte,
             rowFrame.minDb,
             rowFrame.maxDb,
             viewMin,
@@ -214,7 +282,6 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
             contrast
           );
           const lBase = lutIdx * 3;
-          const pBase = rowOffset + x * 4;
           pixels[pBase] = lut[lBase];
           pixels[pBase + 1] = lut[lBase + 1];
           pixels[pBase + 2] = lut[lBase + 2];
@@ -257,8 +324,8 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
     }
   }, [
     isLight,
-    zoom,
-    clampedPanCenterRatio,
+    visStartRatio,
+    visEndRatio,
     effectiveCenterHz,
     effectiveSampleRate,
     colormap,
@@ -452,6 +519,15 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
           {cursorFreqHz !== null && (
             <div className="hidden xl:block px-2 py-0.5 rounded-pill bg-nvr-surface border border-nvr-border font-mono text-[11px] text-nvr-text">
               Cursor {formatFreqMHz(cursorFreqHz, 4)} MHz
+            </div>
+          )}
+
+          {adcOverload && hardwareConnected && (
+            <div
+              role="status"
+              className="px-2 py-0.5 rounded-pill bg-nvr-rec/15 border border-nvr-rec/50 font-mono text-[11px] font-semibold text-nvr-rec"
+            >
+              ADC OVERLOAD — REDUCE RF GAIN
             </div>
           )}
         </div>

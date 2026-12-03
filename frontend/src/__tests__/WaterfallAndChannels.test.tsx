@@ -571,4 +571,125 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2 NVR)', () => 
       process.off('unhandledRejection', onUnhandled);
     }
   });
+
+  test('WaterfallMonitor displays ADC overload badge and notifies viewport changes on zoom', () => {
+    const onViewportChange = vi.fn();
+
+    const { rerender } = render(
+      <ThemeProvider>
+        <UiSettingsProvider>
+          <WaterfallMonitor
+            tunerCenterHz={434850000}
+            sampleRate={2048000}
+            hardwareConnected={true}
+            adcOverload={true}
+            onViewportChange={onViewportChange}
+          />
+        </UiSettingsProvider>
+      </ThemeProvider>
+    );
+
+    expect(screen.getByText(/ADC OVERLOAD/i)).toBeInTheDocument();
+    expect(onViewportChange).toHaveBeenCalledWith(0, 1);
+
+    const canvas = screen.getByTestId('waterfall-canvas');
+    fireEvent.wheel(canvas, { deltaY: -100 });
+    expect(onViewportChange).toHaveBeenLastCalledWith(0.25, 0.75);
+
+    rerender(
+      <ThemeProvider>
+        <UiSettingsProvider>
+          <WaterfallMonitor
+            tunerCenterHz={434850000}
+            sampleRate={2048000}
+            hardwareConnected={true}
+            adcOverload={false}
+            onViewportChange={onViewportChange}
+          />
+        </UiSettingsProvider>
+      </ThemeProvider>
+    );
+    expect(screen.queryByText(/ADC OVERLOAD/i)).not.toBeInTheDocument();
+  });
+
+  test('WaterfallMonitor uses linear bin interpolation across pixels and ignores edge rolloff in auto-range', () => {
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    const putImageDataCalls: ImageData[] = [];
+    const mockCtx = {
+      fillStyle: '#000',
+      strokeStyle: '#000',
+      lineWidth: 1,
+      font: '10px monospace',
+      textAlign: 'left',
+      textBaseline: 'top',
+      fillRect: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      fillText: vi.fn(),
+      createImageData: vi.fn((w: number, h: number) => ({
+        width: w,
+        height: h,
+        data: new Uint8ClampedArray(w * h * 4),
+      })),
+      putImageData: vi.fn((img: ImageData) => {
+        putImageDataCalls.push(img);
+      }),
+    };
+    HTMLCanvasElement.prototype.getContext = vi.fn(() => mockCtx as any);
+
+    try {
+      // Construct a 64-bin frame: edge rolloff (0) at ends, mid noise ~90, linear ramp across center [24..39]
+      const bins = new Uint8Array(64);
+      for (let i = 0; i < 64; i++) {
+        if (i < 4 || i >= 60) {
+          bins[i] = 0;
+        } else if (i >= 28 && i <= 35) {
+          bins[i] = Math.min(255, 90 + (i - 28) * 22);
+        } else {
+          bins[i] = 90;
+        }
+      }
+
+      const decoded = decodeWaterfallFrame(
+        encode0x02Frame({
+          centerFreqHz: 434850000,
+          sampleRate: 2048000,
+          minDb: -110.0,
+          maxDb: -10.0,
+          bins,
+          compressed: false,
+        })
+      );
+
+      render(
+        <ThemeProvider>
+          <UiSettingsProvider>
+            <WaterfallMonitor
+              frame={decoded}
+              tunerCenterHz={434850000}
+              sampleRate={2048000}
+              hardwareConnected={true}
+            />
+          </UiSettingsProvider>
+        </ThemeProvider>
+      );
+
+      expect(putImageDataCalls.length).toBeGreaterThan(0);
+      const latestImg = putImageDataCalls[putImageDataCalls.length - 1];
+      // Verify flat mid-band pixel near noise (x=120) renders low/dark, while ramp pixels change smoothly
+      const noisePx = 120 * 4;
+      const peakStart = Math.floor((29 / 63) * (latestImg.width - 1));
+      const p1 = latestImg.data[peakStart * 4] + latestImg.data[peakStart * 4 + 1] + latestImg.data[peakStart * 4 + 2];
+      const p2 = latestImg.data[(peakStart + 4) * 4] + latestImg.data[(peakStart + 4) * 4 + 1] + latestImg.data[(peakStart + 4) * 4 + 2];
+      const p3 = latestImg.data[(peakStart + 8) * 4] + latestImg.data[(peakStart + 8) * 4 + 1] + latestImg.data[(peakStart + 8) * 4 + 2];
+      const noiseSum = latestImg.data[noisePx] + latestImg.data[noisePx + 1] + latestImg.data[noisePx + 2];
+      expect(p3).toBeGreaterThanOrEqual(p1);
+      expect(p3).toBeGreaterThan(noiseSum);
+      expect(p2).toBeGreaterThanOrEqual(Math.min(p1, p3));
+    } finally {
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+    }
+  });
 });

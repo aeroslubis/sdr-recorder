@@ -248,6 +248,15 @@ async fn handle_client_text(
             });
             sender.send(Message::Text(ack.to_string())).await.is_ok()
         }
+        "set_waterfall_view" => {
+            let start_ratio = val.get("start_ratio").and_then(Value::as_f64).unwrap_or(0.0);
+            let end_ratio = val.get("end_ratio").and_then(Value::as_f64).unwrap_or(1.0);
+            let _ = state
+                .receiver
+                .set_waterfall_view(start_ratio, end_ratio)
+                .await;
+            true
+        }
         "ping" => {
             let pong = json!({ "type": "pong" });
             sender.send(Message::Text(pong.to_string())).await.is_ok()
@@ -317,6 +326,7 @@ async fn build_telemetry_snapshot_json(state: &AppState) -> anyhow::Result<Strin
         tuner_center_hz: status.tuner_center_hz,
         sample_rate,
         hardware_connected: status.hardware_connected,
+        adc_overload: status.adc_overload,
         focused_slot: status.focused_slot,
         rf_rssi_dbfs,
         squelch_metric_dbfs,

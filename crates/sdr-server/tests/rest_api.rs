@@ -55,6 +55,7 @@ impl ReceiverController for MockReceiverController {
             hardware_connected: self.hardware_connected,
             is_running: self.hardware_connected,
             is_recording: false,
+            adc_overload: false,
             last_rssi: -52.5,
             squelch_state: "CLOSED".to_string(),
             tuner_center_hz: None,
