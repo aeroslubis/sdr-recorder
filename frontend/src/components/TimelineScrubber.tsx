@@ -548,7 +548,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       </div>
 
       {/* Canvas Area with live tooltip */}
-      <div className="relative rounded-inputs overflow-hidden border border-nvr-border bg-nvr-bg">
+      <div className="relative rounded-none overflow-hidden border border-nvr-border bg-nvr-bg">
         <canvas
           ref={canvasRef}
           data-testid="timeline-canvas"

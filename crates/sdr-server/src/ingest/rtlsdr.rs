@@ -1050,15 +1050,43 @@ struct DspWorkerContext {
 }
 
 fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
-    let conn = match open_connection(&ctx.config.db_path) {
-        Ok(c) => Some(c),
-        Err(err) => {
-            ctx.dongle_logger
-                .error(&format!("Failed to open SQLite in DSP worker: {err}"));
-            None
-        }
-    };
+    let db_path = ctx.config.db_path.clone();
+    let storage_dir = ctx.config.storage_dir.clone();
+    let writer_logger = ctx.dongle_logger.clone();
     let ffmpeg_bin = find_binary_in_path("ffmpeg");
+
+    let (writer_tx, writer_rx) =
+        std::sync::mpsc::channel::<(sdr_core::dsp::pipeline::CompletedTransmission, String)>();
+    let writer_handle = std::thread::Builder::new()
+        .name("sdr-audio-writer".into())
+        .spawn(move || {
+            let conn = match open_connection(&db_path) {
+                Ok(c) => Some(c),
+                Err(err) => {
+                    writer_logger.error(&format!(
+                        "Failed to open SQLite in audio writer thread: {err}"
+                    ));
+                    None
+                }
+            };
+            while let Ok((tx, audio_format)) = writer_rx.recv() {
+                if let Some(ref db_conn) = conn {
+                    if let Err(err) = save_transmission(
+                        db_conn,
+                        &storage_dir,
+                        &tx,
+                        &audio_format,
+                        ffmpeg_bin.as_deref(),
+                    ) {
+                        writer_logger.error(&format!(
+                            "Failed to save transmission on {} Hz: {err}",
+                            tx.frequency_hz
+                        ));
+                    }
+                }
+            }
+        })
+        .ok();
 
     let mut waterfall = WaterfallProcessor::new(
         ctx.settings.waterfall_fft_size as usize,
@@ -1094,20 +1122,7 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
                 let (telemetry, focused_audio, completed) = dsp.process_iq_block(&iq_buf, now);
 
                 for tx in completed {
-                    if let Some(ref db_conn) = conn {
-                        if let Err(err) = save_transmission(
-                            db_conn,
-                            &ctx.config.storage_dir,
-                            &tx,
-                            &ctx.settings.audio_format,
-                            ffmpeg_bin.as_deref(),
-                        ) {
-                            ctx.dongle_logger.error(&format!(
-                                "Failed to save transmission on {} Hz: {err}",
-                                tx.frequency_hz
-                            ));
-                        }
-                    }
+                    let _ = writer_tx.send((tx, ctx.settings.audio_format.clone()));
                 }
 
                 // Always feed WaterfallProcessor so pending accumulates cleanly across sample rates;
@@ -1206,14 +1221,9 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
                 active_channel_name,
             } => {
                 let flushed = dsp.flush_all(Utc::now());
-                flush_completed_transmissions(
-                    &flushed,
-                    conn.as_ref(),
-                    &ctx.config.storage_dir,
-                    &ctx.settings.audio_format,
-                    ffmpeg_bin.as_deref(),
-                    &ctx.dongle_logger,
-                );
+                for tx in flushed {
+                    let _ = writer_tx.send((tx, ctx.settings.audio_format.clone()));
+                }
 
                 ctx.tuner_center_hz = tuner_center_hz;
                 ctx.sample_rate = sample_rate;
@@ -1234,38 +1244,17 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
             }
             DspWork::FlushAndFinish => {
                 let flushed = dsp.flush_all(Utc::now());
-                flush_completed_transmissions(
-                    &flushed,
-                    conn.as_ref(),
-                    &ctx.config.storage_dir,
-                    &ctx.settings.audio_format,
-                    ffmpeg_bin.as_deref(),
-                    &ctx.dongle_logger,
-                );
+                for tx in flushed {
+                    let _ = writer_tx.send((tx, ctx.settings.audio_format.clone()));
+                }
                 break;
             }
         }
     }
-}
 
-fn flush_completed_transmissions(
-    flushed: &[sdr_core::dsp::pipeline::CompletedTransmission],
-    conn: Option<&rusqlite::Connection>,
-    storage_dir: &Path,
-    audio_format: &str,
-    ffmpeg_bin: Option<&Path>,
-    logger: &DongleLogger,
-) {
-    let Some(db_conn) = conn else {
-        return;
-    };
-    for tx in flushed {
-        if let Err(err) = save_transmission(db_conn, storage_dir, tx, audio_format, ffmpeg_bin) {
-            logger.error(&format!(
-                "Failed to save flushed transmission on {} Hz: {err}",
-                tx.frequency_hz
-            ));
-        }
+    drop(writer_tx);
+    if let Some(handle) = writer_handle {
+        let _ = handle.join();
     }
 }
 

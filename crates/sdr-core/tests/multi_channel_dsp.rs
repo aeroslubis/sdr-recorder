@@ -720,3 +720,59 @@ fn test_tight_12_5khz_nfm_channels_do_not_cross_trigger_recording() {
         "12.5 kHz adjacent NFM slots 1 and 2 must remain CLOSED/IDLE and never trigger REC"
     );
 }
+
+#[test]
+fn test_434_750_850_950_adc_overload_records_only_active_channel() {
+    let sample_rate: u32 = 2_048_000;
+    let tuner_center_hz: u64 = 434_835_000; // smart DC-safe center around 434.850 MHz
+    let block_samples: usize = (sample_rate as usize) / 20;
+    let settings = make_settings(100, 150, 100, 300, 1);
+
+    let slots = vec![
+        make_slot(0, "CH1 434.750", 434_750_000, Modulation::Nfm, -42.0, true),
+        make_slot(1, "CH2 434.850", 434_850_000, Modulation::Nfm, -42.0, false),
+        make_slot(2, "CH3 434.950", 434_950_000, Modulation::Nfm, -42.0, false),
+    ];
+
+    let mut dsp = MultiChannelDsp::new(tuner_center_hz, sample_rate, slots, &settings);
+    let mut rng = FastRng(0xCAFE_1122_3344_5566u64);
+    let mut fm_slot0 = FmSignalGen::new();
+    let t0: DateTime<Utc> = Utc.with_ymd_and_hms(2026, 12, 3, 9, 0, 0).unwrap();
+
+    let mut slot0_rec = false;
+    let mut idle_slots_opened = false;
+
+    for b in 0..16 {
+        let mut iq = vec![Complex::new(0.0f32, 0.0f32); block_samples];
+        // Elevated wideband ADC overload / broadband phase noise floor (~ -34 dBFS per channel)
+        add_noise(&mut iq, &mut rng, 0.35);
+        // Active modulated TX only on CH1 (434.750 MHz = -85 kHz from tuner center)
+        fm_slot0.add_to_block(&mut iq, -85_000.0, sample_rate as f64, 0.85, 1_000.0, 3_000.0);
+        // Simulate 8-bit RTL-SDR ADC clamping/quantization
+        for s in &mut iq {
+            s.re = s.re.clamp(-1.0, 1.0);
+            s.im = s.im.clamp(-1.0, 1.0);
+        }
+
+        let (telem, _, _) = dsp.process_iq_block(&iq, t0 + Duration::milliseconds(b * 50));
+        if b >= 3 {
+            slot0_rec |= telem[0].recording;
+            if telem[1].squelch_open
+                || telem[1].recording
+                || telem[2].squelch_open
+                || telem[2].recording
+            {
+                idle_slots_opened = true;
+            }
+        }
+    }
+
+    assert!(
+        slot0_rec,
+        "434.750 MHz active signal must still record even during wideband ADC desense"
+    );
+    assert!(
+        !idle_slots_opened,
+        "434.850 and 434.950 MHz empty slots must stay IDLE under wideband desense/clipping"
+    );
+}

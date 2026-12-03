@@ -331,7 +331,7 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2 NVR)', () => 
       </ThemeProvider>
     );
 
-    expect(screen.getByText(/UHF Ops/i)).toBeInTheDocument();
+    expect(screen.queryByText(/UHF Ops/i)).not.toBeInTheDocument();
     expect(screen.getByTestId('disk-quota-label')).toHaveTextContent('14.8/100 GB (15%)');
     expect(screen.queryByText(/STANDBY/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/CPU/i)).not.toBeInTheDocument();

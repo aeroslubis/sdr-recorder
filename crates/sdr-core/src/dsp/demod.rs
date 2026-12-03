@@ -598,7 +598,7 @@ impl ChannelDemodulator {
 
                     let rate = if env > *agc_level { 0.01 } else { 0.0005 };
                     *agc_level += rate * (env - *agc_level);
-                    let denom = agc_level.max(0.2);
+                    let denom = agc_level.max(0.5);
                     self.scratch_audio.push((y / denom).clamp(-1.0, 1.0));
                 }
 

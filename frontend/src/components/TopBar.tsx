@@ -38,7 +38,7 @@ export interface TopBarProps {
 export const TopBar: React.FC<TopBarProps> = ({
   frequencyHz: _frequencyHz = 118200000,
   modulation: _modulation = 'AM',
-  activeChannelName = null,
+  activeChannelName: _activeChannelName = null,
   recording: _recording = false,
   hardwareConnected = true,
   diskUsedGB = 14.8,
@@ -101,7 +101,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       className={`h-14 sm:h-16 bg-nvr-surface border-b border-nvr-border px-3 sm:px-5 flex items-center justify-between gap-2 select-none ${className}`}
       aria-label="Application Header"
     >
-      {/* Left: Brand Mark & Active Channel Badge */}
+      {/* Left: Brand Mark */}
       <div className="flex items-center gap-2.5 sm:gap-4 min-w-0">
         <div className="flex items-center gap-2 min-w-0">
           <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-nvr-elevated border border-nvr-border flex items-center justify-center shrink-0">
@@ -111,16 +111,6 @@ export const TopBar: React.FC<TopBarProps> = ({
             [●] SDR RECORDER
           </span>
         </div>
-
-        {activeChannelName && (
-          <div
-            className="hidden sm:flex items-center gap-1.5 px-2.5 py-0.5 bg-nvr-elevated border border-nvr-border rounded-pill text-xs font-mono text-nvr-text truncate max-w-[180px]"
-            title={`Active Channel: ${activeChannelName}`}
-          >
-            <span className="w-1.5 h-1.5 rounded-full bg-nvr-accent shrink-0" />
-            <span className="truncate">{activeChannelName}</span>
-          </div>
-        )}
       </div>
 
       {/* Right: Hardware LED, Disk Space, Clock, Theme, Settings & User */}

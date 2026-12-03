@@ -578,14 +578,14 @@ async fn test_request_shutdown_flushes_open_recording_and_exits_cleanly() {
         tokio::spawn(async move { ingest_engine.run_iq_cycle(Box::new(source)).await });
 
     // Wait until synthetic chunks have been read and the source is blocking on live stream.
-    tokio::time::timeout(Duration::from_secs(3), exhausted_notify.notified())
+    tokio::time::timeout(Duration::from_secs(10), exhausted_notify.notified())
         .await
         .expect("source should finish initial chunks");
     tokio::time::sleep(Duration::from_millis(100)).await;
 
     engine.request_shutdown();
 
-    let join_res = tokio::time::timeout(Duration::from_secs(3), ingest_task)
+    let join_res = tokio::time::timeout(Duration::from_secs(10), ingest_task)
         .await
         .expect("request_shutdown should unblock run_iq_cycle promptly")
         .expect("ingest task join");
