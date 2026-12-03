@@ -1148,6 +1148,7 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
     let mut last_waterfall_emit: Option<Instant> = None;
     let mut prev_states: Vec<(u8, bool, bool)> = Vec::new();
     let mut prev_adc_overload = false;
+    let mut was_waterfall_active = false;
 
     while let Some(work) = rx.blocking_recv() {
         match work {
@@ -1167,21 +1168,30 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
                     let _ = writer_tx.send((tx, ctx.settings.audio_format.clone()));
                 }
 
-                // Always feed WaterfallProcessor so pending accumulates cleanly across sample rates;
-                // throttle emission to configured waterfall_fps.
-                let wf_frame =
-                    waterfall.process_block(&iq_buf, ctx.tuner_center_hz, ctx.sample_rate);
-                if let Some(frame) = wf_frame {
-                    let min_interval = waterfall_min_interval(ctx.settings.waterfall_fps);
-                    let emit_wf = last_waterfall_emit
-                        .map(|t| t.elapsed() >= min_interval)
-                        .unwrap_or(true);
-                    if emit_wf {
-                        last_waterfall_emit = Some(Instant::now());
-                        let _ = ctx
-                            .live_tx
-                            .send(LiveBroadcastEvent::Waterfall(Arc::new(frame)));
+                let has_ws_subscribers = ctx.live_tx.receiver_count() > 0;
+                if has_ws_subscribers {
+                    was_waterfall_active = true;
+                    // Feed WaterfallProcessor only when at least one WebSocket client is attached;
+                    // throttle emission to configured waterfall_fps.
+                    let wf_frame =
+                        waterfall.process_block(&iq_buf, ctx.tuner_center_hz, ctx.sample_rate);
+                    if let Some(frame) = wf_frame {
+                        let min_interval = waterfall_min_interval(ctx.settings.waterfall_fps);
+                        let emit_wf = last_waterfall_emit
+                            .map(|t| t.elapsed() >= min_interval)
+                            .unwrap_or(true);
+                        if emit_wf {
+                            last_waterfall_emit = Some(Instant::now());
+                            let _ = ctx
+                                .live_tx
+                                .send(LiveBroadcastEvent::Waterfall(Arc::new(frame)));
+                        }
                     }
+                } else if was_waterfall_active {
+                    waterfall.clear_pending();
+                    last_waterfall_emit = None;
+                    last_telemetry_emit = None;
+                    was_waterfall_active = false;
                 }
 
                 let cur_states: Vec<(u8, bool, bool)> = telemetry
@@ -1199,10 +1209,11 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
                     adc_overload,
                 );
 
-                let emit_telem = state_changed
-                    || last_telemetry_emit
-                        .map(|t| t.elapsed() >= TELEMETRY_INTERVAL)
-                        .unwrap_or(true);
+                let emit_telem = has_ws_subscribers
+                    && (state_changed
+                        || last_telemetry_emit
+                            .map(|t| t.elapsed() >= TELEMETRY_INTERVAL)
+                            .unwrap_or(true));
                 if emit_telem {
                     last_telemetry_emit = Some(Instant::now());
                     let payload = {
@@ -1216,18 +1227,20 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
                     }
                 }
 
-                if let Some((slot, pcm)) = focused_audio {
-                    let squelch_open = telemetry
-                        .iter()
-                        .find(|t| t.slot == slot)
-                        .map(|t| t.squelch_open)
-                        .unwrap_or(false);
-                    let frame = encode_audio_frame(slot, &pcm);
-                    let _ = ctx.live_tx.send(LiveBroadcastEvent::Audio {
-                        slot,
-                        squelch_open,
-                        frame: Arc::new(frame),
-                    });
+                if has_ws_subscribers {
+                    if let Some((slot, pcm)) = focused_audio {
+                        let squelch_open = telemetry
+                            .iter()
+                            .find(|t| t.slot == slot)
+                            .map(|t| t.squelch_open)
+                            .unwrap_or(false);
+                        let frame = encode_audio_frame(slot, &pcm);
+                        let _ = ctx.live_tx.send(LiveBroadcastEvent::Audio {
+                            slot,
+                            squelch_open,
+                            frame: Arc::new(frame),
+                        });
+                    }
                 }
             }
             DspWork::UpdateSquelch {

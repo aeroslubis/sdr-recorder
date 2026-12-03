@@ -91,6 +91,11 @@ impl WaterfallProcessor {
         self.view_end_ratio = e;
     }
 
+    /// Discard any partial buffered IQ samples when pausing waterfall processing.
+    pub fn clear_pending(&mut self) {
+        self.pending.clear();
+    }
+
     /// Reconfigure FFT geometry, brightness offset, and `zstd` compression settings.
     pub fn reconfigure(
         &mut self,

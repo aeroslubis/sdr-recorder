@@ -610,3 +610,96 @@ async fn test_request_shutdown_flushes_open_recording_and_exits_cleanly() {
         "all 3 active channels should flush to SQLite on request_shutdown"
     );
 }
+
+#[tokio::test]
+async fn test_waterfall_pauses_without_subscribers_then_resumes_on_reconnect_without_dropping_audio() {
+    let (_dir, config, radio_cfg, slots, settings) = setup_test_env();
+    let subs: Vec<SubChannelConfig> = slots
+        .iter()
+        .map(|s| SubChannelConfig {
+            name: Some(s.name.clone()),
+            frequency_hz: s.frequency_hz,
+            modulation: s.modulation,
+            squelch_threshold: Some(s.squelch_threshold),
+        })
+        .collect();
+    let tuner_center_hz = compute_tuner_center(&subs, radio_cfg.sample_rate).expect("tuner center");
+
+    let engine = Arc::new(IngestEngine::new(
+        config.clone(),
+        radio_cfg.clone(),
+        slots.clone(),
+        settings,
+    ));
+
+    // Pump 650 ms of synthetic IQ with periodic 50 ms pacing:
+    // phase 1 (no subscriber), phase 2 (subscribed) — all 3 audio channels must still record cleanly,
+    // and live subscriber receives fresh 0x02 waterfall frames once attached.
+    let source = SyntheticIqSource::new_three_channel_fm(
+        tuner_center_hz,
+        radio_cfg.sample_rate,
+        &[434_650_000, 434_750_000, 434_850_000],
+        650,
+        50,
+        Some(Duration::from_millis(25)),
+    );
+
+    let ingest_engine = Arc::clone(&engine);
+    let ingest_task =
+        tokio::spawn(async move { ingest_engine.run_iq_cycle(Box::new(source)).await });
+
+    // Let first ~150 ms process with 0 live subscribers.
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(
+        engine.status().await.hardware_connected,
+        "engine must process IQ and update REST status even with 0 WS subscribers"
+    );
+
+    // Attach a live subscriber mid-stream and verify waterfall frames arrive cleanly.
+    let mut live_rx = engine.subscribe_live();
+    let mut saw_wf_after_attach = false;
+    let mut saw_audio_after_attach = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while !(saw_wf_after_attach && saw_audio_after_attach) {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match tokio::time::timeout(remaining, live_rx.recv()).await {
+            Ok(Ok(sdr_server::ws::LiveBroadcastEvent::Waterfall(frame))) => {
+                assert!(frame.len() > 24 && frame[0] == 0x02);
+                saw_wf_after_attach = true;
+            }
+            Ok(Ok(sdr_server::ws::LiveBroadcastEvent::Audio { frame, .. })) => {
+                assert!(frame.len() > 2 && frame[0] == 0x01);
+                saw_audio_after_attach = true;
+            }
+            Ok(Ok(_)) => {}
+            _ => break,
+        }
+    }
+    drop(live_rx);
+
+    assert!(
+        saw_wf_after_attach,
+        "waterfall frames should start emitting cleanly once a subscriber attaches"
+    );
+    assert!(
+        saw_audio_after_attach,
+        "audio frames should stream once a subscriber attaches"
+    );
+
+    ingest_task
+        .await
+        .expect("join")
+        .expect("run_iq_cycle exits cleanly");
+
+    let conn = open_connection(&config.db_path).expect("open_connection");
+    let tx_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM transmissions", [], |r| r.get(0))
+        .expect("count transmissions");
+    assert_eq!(
+        tx_count, 3,
+        "recording pipeline must record all 3 channels even when waterfall started idle"
+    );
+}

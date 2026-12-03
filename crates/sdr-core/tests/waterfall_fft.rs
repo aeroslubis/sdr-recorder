@@ -254,3 +254,22 @@ fn test_server_side_zoom_slices_full_fft_resolution_without_pixelation() {
     );
     assert!(max_val > 190, "zoomed carrier peak should remain sharp and strong");
 }
+
+#[test]
+fn test_clear_pending_drops_partial_buffer() {
+    let sample_rate: u32 = 2_048_000;
+    let raw = generate_u8_iq_tone(3000, sample_rate as f64, 0.0, 0.4, 0.0, 0.0);
+    let mut iq = Vec::new();
+    u8_iq_to_complex(&raw, &mut iq);
+
+    let mut proc = WaterfallProcessor::new(4096, 1024, 0, false);
+    assert!(proc.process_block(&iq, 145_000_000, sample_rate).is_none());
+
+    proc.clear_pending();
+    // Feeding another 3000 samples (< 4096) after clearing must not emit a frame prematurely.
+    assert!(proc.process_block(&iq, 145_000_000, sample_rate).is_none());
+    // Feeding 1500 more reaches 4500 >= 4096 -> emits cleanly.
+    assert!(proc
+        .process_block(&iq[..1500], 145_000_000, sample_rate)
+        .is_some());
+}
