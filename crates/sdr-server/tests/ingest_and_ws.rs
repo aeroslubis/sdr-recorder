@@ -803,3 +803,96 @@ fn test_build_rtl_sdr_args_manual_zero_gain_avoids_auto_agc() {
     let idx = args_auto.iter().position(|a| a == "-g").expect("-g flag");
     assert_eq!(args_auto[idx + 1], "0");
 }
+
+#[tokio::test]
+async fn test_intentional_channel_switch_restart_does_not_broadcast_hardware_offline() {
+    let (_dir, config, mut radio_cfg, mut slots, settings) = setup_test_env();
+    let subs: Vec<SubChannelConfig> = slots
+        .iter()
+        .map(|s| SubChannelConfig {
+            name: Some(s.name.clone()),
+            frequency_hz: s.frequency_hz,
+            modulation: s.modulation,
+            squelch_threshold: Some(s.squelch_threshold),
+        })
+        .collect();
+    let tuner_center_hz = compute_tuner_center(&subs, radio_cfg.sample_rate).expect("tuner center");
+
+    let engine = Arc::new(IngestEngine::new(
+        config.clone(),
+        radio_cfg.clone(),
+        slots.clone(),
+        settings,
+    ));
+    let mut live_rx = engine.subscribe_live();
+
+    let exhausted_notify = Arc::new(tokio::sync::Notify::new());
+    let release_notify = Arc::new(tokio::sync::Notify::new());
+    let shutdown_called = Arc::new(AtomicBool::new(false));
+    let source = BlockingAfterChunksIqSource {
+        inner: SyntheticIqSource::new_three_channel_fm(
+            tuner_center_hz,
+            radio_cfg.sample_rate,
+            &[434_650_000],
+            150,
+            50,
+            None,
+        ),
+        exhausted_notify: Arc::clone(&exhausted_notify),
+        release_notify: Arc::clone(&release_notify),
+        shutdown_called: Arc::clone(&shutdown_called),
+    };
+
+    let ingest_engine = Arc::clone(&engine);
+    let ingest_task = tokio::spawn(async move {
+        ingest_engine
+            .run_iq_cycle_with_expected_generation(Box::new(source), Some(0))
+            .await
+    });
+
+    tokio::time::timeout(Duration::from_secs(5), exhausted_notify.notified())
+        .await
+        .expect("source should emit initial chunks");
+
+    // Simulate switching to 118.200 MHz Airband (triggers pending_restart + rf_generation bump).
+    radio_cfg.frequency_hz = 118_200_000;
+    radio_cfg.modulation = Modulation::Am;
+    slots = vec![ActiveChannelSlot {
+        slot: 0,
+        preset_id: Some(2),
+        name: "118.200 AM".to_string(),
+        frequency_hz: 118_200_000,
+        modulation: Modulation::Am,
+        squelch_threshold: -42.0,
+        is_focused: true,
+    }];
+    engine
+        .apply_radio_config(radio_cfg, slots)
+        .await
+        .expect("apply_radio_config");
+    release_notify.notify_waiters();
+
+    ingest_task
+        .await
+        .expect("join")
+        .expect("retune exit should succeed");
+
+    // Verify no hardware_connected: false telemetry event was emitted during intentional restart.
+    let mut saw_offline_telemetry = false;
+    while let Ok(ev) = live_rx.try_recv() {
+        if let sdr_server::ws::LiveBroadcastEvent::Telemetry(json_str) = ev {
+            let val: Value = serde_json::from_str(&json_str).expect("valid telemetry json");
+            if val["hardware_connected"] == false {
+                saw_offline_telemetry = true;
+            }
+        }
+    }
+    assert!(
+        !saw_offline_telemetry,
+        "intentional channel switch must not flash hardware_connected: false / NoDeviceModal"
+    );
+    assert!(
+        engine.status().await.hardware_connected,
+        "hardware_connected should remain true while retuning"
+    );
+}

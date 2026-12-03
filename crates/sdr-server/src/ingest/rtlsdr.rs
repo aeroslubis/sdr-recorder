@@ -723,7 +723,22 @@ impl IngestEngine {
         let _ = worker_done_rx.await;
         source.shutdown().await;
 
-        self.mark_offline_and_broadcast();
+        let is_intentional_restart = !self.shutdown_flag.load(Ordering::SeqCst)
+            && cycle_err.is_none()
+            && {
+                let guard = self.shared.lock().expect("ingest shared lock poisoned");
+                guard.pending_restart
+                    || expected_generation.is_some_and(|expected| guard.rf_generation != expected)
+            };
+
+        if is_intentional_restart {
+            let mut guard = self.shared.lock().expect("ingest shared lock poisoned");
+            guard.status.is_recording = false;
+            guard.status.adc_overload = false;
+            guard.status.squelch_state = "CLOSED".to_string();
+        } else {
+            self.mark_offline_and_broadcast();
+        }
 
         match cycle_err {
             Some(err) => Err(err),
