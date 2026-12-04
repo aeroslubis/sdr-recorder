@@ -103,7 +103,7 @@ sdr-recorder/
 │   └── release.yml             # Frontend/Rust tests + clippy + release tarball GitHub Release
 ├── docs/                       # Logo asset and design specs/plans under docs/superpowers/
 ├── .env.example                # Environment variable template (no real secrets)
-├── Dockerfile                  # 3-stage build (node:20-slim -> rust:1-bookworm -> debian:bookworm-slim)
+├── Dockerfile                  # 3-stage build (node:20-alpine -> rust:1-alpine -> alpine:3.21)
 └── docker-compose.yml          # Production compose service definition
 ```
 
