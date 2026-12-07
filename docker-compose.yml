@@ -1,37 +1,22 @@
 services:
   sdr-recorder:
     image: ghcr.io/aeroslubis/sdr-recorder:latest
+    # build: .
     container_name: sdr-recorder
     restart: unless-stopped
     ports:
       - "${SDR_PORT:-8000}:8000"
     environment:
       - TZ=${TZ:-Asia/Jayapura}
-      - SDR_HOST=0.0.0.0
-      - SDR_PORT=8000
-      - SDR_STORAGE_DIR=/app/storage
-      - HTTP_ACCESS_LOG=${HTTP_ACCESS_LOG:-false}
-      - STRICT_REQUIREMENTS=${STRICT_REQUIREMENTS:-false}
       - JWT_SECRET=${JWT_SECRET:-sdr-recorder-nvr-default-secret-key-change-in-production}
-      - JWT_REMEMBER_EXPIRATION_DAYS=${JWT_REMEMBER_EXPIRATION_DAYS:-30}
-      - DEFAULT_ADMIN_USERNAME=${DEFAULT_ADMIN_USERNAME:-admin}
-      - DEFAULT_ADMIN_PASSWORD=${DEFAULT_ADMIN_PASSWORD:-12345}
-      - DEFAULT_FREQUENCY_HZ=${DEFAULT_FREQUENCY_HZ:-118200000}
-      - DEFAULT_MODULATION=${DEFAULT_MODULATION:-AM}
-      - DEFAULT_SQUELCH_THRESHOLD=${DEFAULT_SQUELCH_THRESHOLD:--42.0}
-      - DEFAULT_SAMPLE_RATE=${DEFAULT_SAMPLE_RATE:-2048000}
-      - DEFAULT_AUDIO_FORMAT=${DEFAULT_AUDIO_FORMAT:-opus}
-      - DEFAULT_RETENTION_DAYS=${DEFAULT_RETENTION_DAYS:-14}
-      - DEFAULT_MAX_DISK_USAGE_PERCENT=${DEFAULT_MAX_DISK_USAGE_PERCENT:-90}
     volumes:
-      # Persistent storage for bundled SQLite database & audio recordings
+      # Persistent SQLite WAL database, recordings & dongle logs
       - ./storage:/app/storage
       # Sync server timezone with host
       - /etc/localtime:/etc/localtime:ro
-    # RTL-SDR USB Dongle hardware pass-through
-    privileged: true
-    devices:
+      # Dynamic RTL-SDR USB device access (supports unplug/replug & USB reset)
       - /dev/bus/usb:/dev/bus/usb
+    privileged: true
     logging:
       driver: "json-file"
       options:
