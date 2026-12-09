@@ -466,7 +466,9 @@ async fn test_preset_multi_freq_crud_and_activate_channel() {
             Some(json!({
                 "waterfall_fft_size": 8192,
                 "waterfall_colormap": "inferno",
-                "waterfall_fps": 30
+                "waterfall_fps": 30,
+                "waterfall_dc_spike_removal": 0,
+                "waterfall_dc_spike_width_hz": 6000
             })),
             &[],
         )
@@ -476,6 +478,8 @@ async fn test_preset_multi_freq_crud_and_activate_channel() {
     assert_eq!(settings_json["waterfall_fft_size"], 8192);
     assert_eq!(settings_json["waterfall_colormap"], "inferno");
     assert_eq!(settings_json["waterfall_fps"], 30);
+    assert_eq!(settings_json["waterfall_dc_spike_removal"], 0);
+    assert_eq!(settings_json["waterfall_dc_spike_width_hz"], 6000);
 
     let calls = h.mock.calls.lock().expect("lock calls");
     assert_eq!(calls.focus_slots, vec![2]);

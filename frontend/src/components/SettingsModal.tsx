@@ -65,8 +65,6 @@ export interface DeviceItem {
 interface SubFreqDraft {
   name: string;
   frequencyMHz: string;
-  modulation: string;
-  squelch_threshold: number;
 }
 
 const MODULATION_OPTIONS = ['AM', 'NFM', 'WFM', 'USB', 'LSB'] as const;
@@ -96,10 +94,18 @@ export function validateFrequency(freqMHz: number, category: string): string | n
 export function validateChannelGroupDraft(
   freqs: SubFreqDraft[],
   category: string,
-  sampleRate: number
+  sampleRate: number,
+  squelchThreshold: number
 ): string | null {
   if (freqs.length === 0 || freqs.length > 3) {
     return 'Channel must contain between 1 and 3 frequencies.';
+  }
+
+  if (!Number.isFinite(squelchThreshold)) {
+    return 'Please enter a valid squelch threshold (dBFS) for the channel.';
+  }
+  if (squelchThreshold < -100 || squelchThreshold > 0) {
+    return 'Squelch threshold must be between -100 and 0 dBFS.';
   }
 
   const hzList: number[] = [];
@@ -110,9 +116,6 @@ export function validateChannelGroupDraft(
     }
     if (freqMHz > 450.0) {
       return 'Frequency exceeds allowed Ham/Airband range (Max 450.000 MHz).';
-    }
-    if (!Number.isFinite(item.squelch_threshold)) {
-      return 'Please enter a valid squelch threshold (dBFS) for all sub-channels.';
     }
     hzList.push(Math.round(freqMHz * 1_000_000));
   }
@@ -157,11 +160,15 @@ interface ChannelEditorFormProps {
   initialName?: string;
   initialCategory?: string;
   initialFreqs?: SubFreqDraft[];
+  initialModulation?: string;
+  initialSquelch?: number;
   sampleRate: number;
   onCancel: () => void;
   onSubmit: (payload: {
     name: string;
     category: string;
+    modulation: string;
+    squelch_threshold: number;
     frequencies: PresetChannel[];
   }) => Promise<void> | void;
 }
@@ -171,7 +178,9 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
   submitLabel,
   initialName = '',
   initialCategory = 'Airband',
-  initialFreqs = [{ name: '', frequencyMHz: '118.200', modulation: 'AM', squelch_threshold: -42.0 }],
+  initialFreqs = [{ name: '', frequencyMHz: '118.200' }],
+  initialModulation = 'AM',
+  initialSquelch = -42.0,
   sampleRate,
   onCancel,
   onSubmit,
@@ -179,12 +188,14 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
   const [name, setName] = useState(initialName);
   const [category, setCategory] = useState(initialCategory);
   const [subFreqs, setSubFreqs] = useState<SubFreqDraft[]>(initialFreqs);
+  const [modulation, setModulation] = useState(initialModulation);
+  const [squelchThreshold, setSquelchThreshold] = useState<number>(initialSquelch);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const validationError = useMemo(
-    () => validateChannelGroupDraft(subFreqs, category, sampleRate),
-    [subFreqs, category, sampleRate]
+    () => validateChannelGroupDraft(subFreqs, category, sampleRate, squelchThreshold),
+    [subFreqs, category, sampleRate, squelchThreshold]
   );
 
   const handleAddSubFreq = () => {
@@ -195,8 +206,6 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
       {
         name: '',
         frequencyMHz: last ? last.frequencyMHz : '118.200',
-        modulation: last ? last.modulation : 'AM',
-        squelch_threshold: last && Number.isFinite(last.squelch_threshold) ? last.squelch_threshold : -42.0,
       },
     ]);
   };
@@ -219,8 +228,8 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
       slot: idx,
       name: item.name.trim() || null,
       frequency_hz: Math.round(parseFloat(item.frequencyMHz) * 1_000_000),
-      modulation: item.modulation,
-      squelch_threshold: item.squelch_threshold,
+      modulation,
+      squelch_threshold: squelchThreshold,
     }));
 
     setSubmitError(null);
@@ -229,6 +238,8 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
       await onSubmit({
         name: name.trim(),
         category,
+        modulation,
+        squelch_threshold: squelchThreshold,
         frequencies,
       });
     } catch (err: any) {
@@ -297,11 +308,58 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
         </div>
       </div>
 
+      {/* Shared channel mode and squelch (applied to every frequency) */}
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label htmlFor="preset-modulation-select" className="block text-[11px] text-ui-muted mb-1">
+            Mode
+          </label>
+          <select
+            id="preset-modulation-select"
+            aria-label="Channel mode"
+            value={modulation}
+            onChange={(e) => setModulation(e.target.value)}
+            className="w-full bg-ui-bg border border-ui-border focus:border-ui-accent rounded-inputs px-2.5 py-1.5 text-xs text-ui-text font-mono outline-none"
+          >
+            {MODULATION_OPTIONS.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="preset-squelch-input" className="block text-[11px] text-ui-muted mb-1">
+            SQL (dBFS)
+          </label>
+          <input
+            id="preset-squelch-input"
+            type="number"
+            step="1"
+            min={-100}
+            max={0}
+            aria-label="Channel squelch"
+            value={Number.isFinite(squelchThreshold) ? squelchThreshold : ''}
+            onChange={(e) => {
+              const raw = e.target.value;
+              setSubmitError(null);
+              if (raw === '') {
+                setSquelchThreshold(Number.NaN);
+              } else {
+                const parsed = parseFloat(raw);
+                setSquelchThreshold(Number.isFinite(parsed) ? parsed : Number.NaN);
+              }
+            }}
+            className="w-full bg-ui-bg border border-ui-border focus:border-ui-accent rounded-inputs px-2.5 py-1.5 text-xs text-ui-text font-mono outline-none"
+          />
+        </div>
+      </div>
+
       {/* Sub-frequencies 1..3 */}
       <div className="space-y-2">
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-medium text-ui-muted">
-            Sub-Channels ({subFreqs.length}/3)
+            Sub-Channels ({subFreqs.length}/3) — Mode &amp; SQL apply to all
           </span>
           <button
             type="button"
@@ -319,7 +377,7 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
             key={idx}
             className="grid grid-cols-12 gap-2 items-end bg-ui-bg border border-ui-border rounded-inputs p-2"
           >
-            <div className="col-span-3">
+            <div className="col-span-4">
               <label className="block text-[10px] text-ui-muted mb-1">
                 CH{idx + 1} Label
               </label>
@@ -333,7 +391,7 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
               />
             </div>
 
-            <div className="col-span-4">
+            <div className="col-span-7">
               <label className="block text-[10px] text-ui-muted mb-1">
                 Frequency (MHz)
               </label>
@@ -345,44 +403,6 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
                 value={item.frequencyMHz}
                 onChange={(e) => updateSubFreq(idx, { frequencyMHz: e.target.value })}
                 className="w-full bg-ui-surface border border-ui-border focus:border-ui-accent rounded-inputs px-2 py-1 text-xs text-ui-text font-mono outline-none"
-              />
-            </div>
-
-            <div className="col-span-2">
-              <label className="block text-[10px] text-ui-muted mb-1">Mode</label>
-              <select
-                aria-label={`Sub-channel modulation ${idx + 1}`}
-                value={item.modulation}
-                onChange={(e) => updateSubFreq(idx, { modulation: e.target.value })}
-                className="w-full bg-ui-surface border border-ui-border rounded-inputs px-1.5 py-1 text-xs text-ui-text font-mono outline-none"
-              >
-                {MODULATION_OPTIONS.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="col-span-2">
-              <label className="block text-[10px] text-ui-muted mb-1">SQL (dBFS)</label>
-              <input
-                type="number"
-                step="1"
-                aria-label={`Sub-channel squelch ${idx + 1}`}
-                value={Number.isFinite(item.squelch_threshold) ? item.squelch_threshold : ''}
-                onChange={(e) => {
-                  const raw = e.target.value;
-                  if (raw === '') {
-                    updateSubFreq(idx, { squelch_threshold: Number.NaN });
-                  } else {
-                    const parsed = parseFloat(raw);
-                    updateSubFreq(idx, {
-                      squelch_threshold: Number.isFinite(parsed) ? parsed : Number.NaN,
-                    });
-                  }
-                }}
-                className="w-full bg-ui-surface border border-ui-border rounded-inputs px-1.5 py-1 text-xs text-ui-text font-mono outline-none"
               />
             </div>
 
@@ -567,6 +587,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     waterfall_auto_range:
       initialWaterfallSettings?.waterfall_auto_range ?? uiSettings.waterfallAutoRange,
     waterfall_fps: initialWaterfallSettings?.waterfall_fps ?? uiSettings.waterfallFps,
+    waterfall_dc_spike_removal:
+      initialWaterfallSettings?.waterfall_dc_spike_removal ?? true,
+    waterfall_dc_spike_width_hz:
+      initialWaterfallSettings?.waterfall_dc_spike_width_hz ?? 4000,
   });
   const [waterfallSaving, setWaterfallSaving] = useState(false);
   const [waterfallSaved, setWaterfallSaved] = useState(false);
@@ -641,6 +665,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               ? Boolean(data.waterfall_auto_range)
               : prev.waterfall_auto_range,
           waterfall_fps: data.waterfall_fps ?? prev.waterfall_fps,
+          waterfall_dc_spike_removal:
+            data.waterfall_dc_spike_removal !== undefined
+              ? Boolean(data.waterfall_dc_spike_removal)
+              : prev.waterfall_dc_spike_removal,
+          waterfall_dc_spike_width_hz:
+            data.waterfall_dc_spike_width_hz ?? prev.waterfall_dc_spike_width_hz,
         }));
       })
       .catch(() => {});
@@ -708,11 +738,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setWaterfallError('Min dB floor must be strictly less than Max dB ceiling.');
       return;
     }
+    if (
+      waterfallSettings.waterfall_dc_spike_removal &&
+      (!Number.isFinite(waterfallSettings.waterfall_dc_spike_width_hz) ||
+        waterfallSettings.waterfall_dc_spike_width_hz < 500 ||
+        waterfallSettings.waterfall_dc_spike_width_hz > 20000)
+    ) {
+      setWaterfallError('DC spike width must be between 500 and 20000 Hz.');
+      return;
+    }
+    const waterfallPayload = {
+      ...waterfallSettings,
+      waterfall_dc_spike_width_hz: Number.isFinite(
+        waterfallSettings.waterfall_dc_spike_width_hz
+      )
+        ? waterfallSettings.waterfall_dc_spike_width_hz
+        : 4000,
+    };
     setWaterfallError(null);
     setWaterfallSaving(true);
     try {
       if (onSaveWaterfall) {
-        await onSaveWaterfall(waterfallSettings);
+        await onSaveWaterfall(waterfallPayload);
       } else {
         const token = readStoredToken();
         const headers: HeadersInit = {
@@ -723,14 +770,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           method: 'POST',
           headers,
           body: JSON.stringify({
-            ...waterfallSettings,
-            waterfall_auto_range: waterfallSettings.waterfall_auto_range ? 1 : 0,
+            ...waterfallPayload,
+            waterfall_auto_range: waterfallPayload.waterfall_auto_range ? 1 : 0,
+            waterfall_dc_spike_removal: waterfallPayload.waterfall_dc_spike_removal ? 1 : 0,
           }),
         });
         if (!res.ok) {
           throw new Error(`Failed to save waterfall settings (${res.status})`);
         }
       }
+      setWaterfallSettings(waterfallPayload);
       updateUiSettings({
         waterfallColormap: waterfallSettings.waterfall_colormap as WaterfallColormap,
         waterfallBrightness: waterfallSettings.waterfall_brightness_offset,
@@ -1235,14 +1284,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     submitLabel="Save Channel"
                     sampleRate={activeSampleRate}
                     onCancel={() => setShowAddPreset(false)}
-                    onSubmit={async ({ name, category, frequencies }) => {
+                    onSubmit={async ({
+                      name,
+                      category,
+                      modulation,
+                      squelch_threshold,
+                      frequencies,
+                    }) => {
                       await onSavePreset?.({
                         name,
                         category,
                         frequencies,
                         frequency_hz: frequencies[0].frequency_hz,
-                        modulation: frequencies[0].modulation,
-                        squelch_threshold: frequencies[0].squelch_threshold ?? -42.0,
+                        modulation,
+                        squelch_threshold,
                       });
                       setShowAddPreset(false);
                     }}
@@ -1259,20 +1314,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     initialFreqs={getPresetSubChannels(editingPreset).map((ch) => ({
                       name: ch.name || '',
                       frequencyMHz: formatFreqMHz(ch.frequency_hz),
-                      modulation: ch.modulation || 'AM',
-                      squelch_threshold: ch.squelch_threshold ?? -42.0,
                     }))}
+                    initialModulation={
+                      getPresetSubChannels(editingPreset)[0]?.modulation || 'AM'
+                    }
+                    initialSquelch={
+                      getPresetSubChannels(editingPreset)[0]?.squelch_threshold ?? -42.0
+                    }
                     sampleRate={activeSampleRate}
                     onCancel={() => setEditingPreset(null)}
-                    onSubmit={async ({ name, category, frequencies }) => {
+                    onSubmit={async ({
+                      name,
+                      category,
+                      modulation,
+                      squelch_threshold,
+                      frequencies,
+                    }) => {
                       await onSavePreset?.({
                         id: editingPreset.id,
                         name,
                         category,
                         frequencies,
                         frequency_hz: frequencies[0].frequency_hz,
-                        modulation: frequencies[0].modulation,
-                        squelch_threshold: frequencies[0].squelch_threshold ?? -42.0,
+                        modulation,
+                        squelch_threshold,
                       });
                       setEditingPreset(null);
                     }}
@@ -1599,6 +1664,47 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                     <span className="text-xs text-ui-text font-medium">Auto Range</span>
                   </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+                  <label className="flex items-center gap-2 bg-ui-surface border border-ui-border rounded-inputs px-3 py-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      aria-label="Remove DC Spike"
+                      checked={waterfallSettings.waterfall_dc_spike_removal}
+                      onChange={(e) =>
+                        setWaterfallSettings({
+                          ...waterfallSettings,
+                          waterfall_dc_spike_removal: e.target.checked,
+                        })
+                      }
+                      className="accent-ui-accent"
+                    />
+                    <span className="text-xs text-ui-text font-medium">Remove DC Spike</span>
+                  </label>
+
+                  <div>
+                    <label htmlFor="wf-dc-width" className="block text-xs font-medium text-ui-text mb-1.5">
+                      DC Spike Width (Hz)
+                    </label>
+                    <input
+                      id="wf-dc-width"
+                      type="number"
+                      min="500"
+                      max="20000"
+                      step="100"
+                      aria-label="DC Spike Width"
+                      disabled={!waterfallSettings.waterfall_dc_spike_removal}
+                      value={waterfallSettings.waterfall_dc_spike_width_hz}
+                      onChange={(e) =>
+                        setWaterfallSettings({
+                          ...waterfallSettings,
+                          waterfall_dc_spike_width_hz: parseInt(e.target.value, 10),
+                        })
+                      }
+                      className="w-full bg-ui-surface border border-ui-border focus:border-ui-accent rounded-inputs px-3 py-2 text-xs text-ui-text font-mono outline-none disabled:opacity-50"
+                    />
+                  </div>
                 </div>
 
                 <div className="flex items-center justify-between pt-3 border-t border-ui-border">

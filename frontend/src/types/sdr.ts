@@ -89,4 +89,6 @@ export interface WaterfallBackendSettings {
   waterfall_max_db: number;
   waterfall_auto_range: boolean;
   waterfall_fps: number;
+  waterfall_dc_spike_removal: boolean;
+  waterfall_dc_spike_width_hz: number;
 }

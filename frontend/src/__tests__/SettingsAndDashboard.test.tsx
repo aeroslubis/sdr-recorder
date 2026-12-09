@@ -161,13 +161,17 @@ describe('Task 10: 7-Tab SettingsModal & Single-Screen DashboardLayout', () => {
 
     const freqInputs = screen.getAllByLabelText(/sub-channel frequency/i);
     expect(freqInputs).toHaveLength(3);
+    // A channel has exactly one shared mode and one shared SQL, even with 3 frequencies.
+    expect(screen.getAllByLabelText(/channel mode/i)).toHaveLength(1);
+    expect(screen.getAllByLabelText(/channel squelch/i)).toHaveLength(1);
+    expect(screen.queryByLabelText(/sub-channel modulation/i)).not.toBeInTheDocument();
 
     fireEvent.change(freqInputs[0], { target: { value: '434.650' } });
     fireEvent.change(freqInputs[1], { target: { value: '434.750' } });
     fireEvent.change(freqInputs[2], { target: { value: '434.850' } });
 
-    const modSelects = screen.getAllByLabelText(/sub-channel modulation/i);
-    modSelects.forEach((sel) => fireEvent.change(sel, { target: { value: 'NFM' } }));
+    const modSelect = screen.getByLabelText(/channel mode/i);
+    fireEvent.change(modSelect, { target: { value: 'NFM' } });
 
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     const saveBtn = screen.getByRole('button', { name: /save channel/i });
@@ -250,6 +254,7 @@ describe('Task 10: 7-Tab SettingsModal & Single-Screen DashboardLayout', () => {
 
   test('test_dashboard_renders_single_screen_control_room_and_handles_ws_binary', async () => {
     const sentWsMessages: string[] = [];
+    const tuneRequests: Array<Record<string, unknown>> = [];
     let activeSocket: any = null;
 
     class MockWebSocket {
@@ -273,8 +278,12 @@ describe('Task 10: 7-Tab SettingsModal & Single-Screen DashboardLayout', () => {
 
     vi.stubGlobal('WebSocket', MockWebSocket as any);
 
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
+      if (url.includes('/api/radio/tune')) {
+        tuneRequests.push(JSON.parse(String(init?.body ?? '{}')));
+        return new Response(JSON.stringify({}), { status: 200 });
+      }
       if (url.includes('/api/radio/status')) {
         return new Response(
           JSON.stringify({
@@ -376,6 +385,8 @@ describe('Task 10: 7-Tab SettingsModal & Single-Screen DashboardLayout', () => {
             waterfall_max_db: -15,
             waterfall_auto_range: 1,
             waterfall_fps: 20,
+            waterfall_dc_spike_removal: 1,
+            waterfall_dc_spike_width_hz: 4000,
           }),
           { status: 200 }
         );
@@ -482,7 +493,35 @@ describe('Task 10: 7-Tab SettingsModal & Single-Screen DashboardLayout', () => {
 
     expect(screen.getAllByText('REC').length).toBeGreaterThanOrEqual(1);
 
-    // Push binary 0x01 PCM frame for slot 1 and binary 0x02 waterfall frame
+    // One channel-wide squelch slider updates every active frequency (slot 0 and 1).
+    const barRectSpy = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue({
+        width: 100,
+        height: 24,
+        top: 0,
+        left: 0,
+        right: 100,
+        bottom: 24,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      } as DOMRect);
+    const squelchSlider = screen.getByRole('slider', { name: /squelch threshold/i });
+    fireEvent.pointerDown(squelchSlider, { clientX: 50, pointerId: 7 });
+    fireEvent.pointerUp(window, { clientX: 50, pointerId: 7 });
+    await waitFor(() => {
+      expect(tuneRequests).toHaveLength(2);
+    });
+    expect(tuneRequests).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ slot: 0, squelch_threshold: -50 }),
+        expect.objectContaining({ slot: 1, squelch_threshold: -50 }),
+      ])
+    );
+    barRectSpy.mockRestore();
+
+    // Push binary 0x01 PCM frame and binary 0x02 waterfall frame
     const pcmFrame = build0x01PcmFrame(1, [100, -100, 200, -200]);
     const wfFrame = build0x02Frame(434750000, 2048000, new Uint8Array([10, 40, 120, 220]));
 
@@ -611,6 +650,21 @@ describe('Task 10: 7-Tab SettingsModal & Single-Screen DashboardLayout', () => {
       })
     );
 
+    // DC spike removal is configurable and saved with the waterfall settings.
+    expect(screen.getByLabelText(/remove dc spike/i)).toBeChecked();
+    const dcWidthInput = screen.getByLabelText(/dc spike width/i) as HTMLInputElement;
+    fireEvent.change(dcWidthInput, { target: { value: '6000' } });
+    fireEvent.click(screen.getByLabelText(/remove dc spike/i));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /save waterfall settings/i }));
+    });
+    expect(onSaveWaterfall).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        waterfall_dc_spike_removal: false,
+        waterfall_dc_spike_width_hz: 6000,
+      })
+    );
+
     // Entering 0 for squelch_threshold in Channels tab preserves 0, empty blocks submit
     fireEvent.click(screen.getByRole('tab', { name: /^channels$/i }));
     fireEvent.click(screen.getByRole('button', { name: /add new channel/i }));
@@ -618,7 +672,7 @@ describe('Task 10: 7-Tab SettingsModal & Single-Screen DashboardLayout', () => {
       target: { value: 'Zero Sql Test' },
     });
 
-    const sqlInput = screen.getByLabelText(/sub-channel squelch 1/i) as HTMLInputElement;
+    const sqlInput = screen.getByLabelText(/channel squelch/i) as HTMLInputElement;
     fireEvent.change(sqlInput, { target: { value: '' } });
     expect(sqlInput.value).toBe('');
     expect(screen.getByRole('alert')).toHaveTextContent(/squelch threshold/i);

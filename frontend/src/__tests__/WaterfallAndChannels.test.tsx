@@ -202,9 +202,8 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2)', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  test('test_channel_click_activates_multi_frequency_channel_and_subchannel_focus', () => {
+  test('test_channel_click_activates_multi_frequency_channel_and_channel_wide_squelch', () => {
     const onActivateChannel = vi.fn();
-    const onFocusSlot = vi.fn();
     const onSquelchChange = vi.fn();
     const onAutoSquelch = vi.fn();
     const onToggleUnsquelched = vi.fn();
@@ -277,10 +276,8 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2)', () => {
         presets={presets}
         activeChannelId="uhf-ops"
         channels={channels}
-        focusedSlot={0}
         liveUnsquelched={false}
         onActivateChannel={onActivateChannel}
-        onFocusSlot={onFocusSlot}
         onSquelchChange={onSquelchChange}
         onAutoSquelch={onAutoSquelch}
         onToggleUnsquelched={onToggleUnsquelched}
@@ -291,16 +288,18 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2)', () => {
     fireEvent.click(screen.getByRole('button', { name: /UHF Ops/i }));
     expect(onActivateChannel).toHaveBeenCalledWith('uhf-ops');
 
-    // Clicking CH2 sub-channel strip calls onFocusSlot(1)
-    fireEvent.click(screen.getByRole('button', { name: /CH2/i }));
-    expect(onFocusSlot).toHaveBeenCalledWith(1);
+    // All active sub-channels are listed; there is no per-sub-channel focus button.
+    expect(screen.getByText('CH2')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /CH2/i })).not.toBeInTheDocument();
 
-    // Focused slot (0) renders dual RF + Metric S-Meter and action toggles
-    expect(screen.getAllByText(/-67\.5 dBFS/i).length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText(/-68\.0 dBFS/i)).toBeInTheDocument();
+    // One channel-wide squelch control shows the strongest active signal.
+    expect(screen.getByText(/Channel Squelch/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/-39\.4 dBFS/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/-41\.2 dBFS/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /auto-squelch/i }));
-    expect(onAutoSquelch).toHaveBeenCalledWith(0);
+    expect(onAutoSquelch).toHaveBeenCalledTimes(1);
+    expect(onAutoSquelch.mock.calls[0]).toHaveLength(0);
 
     fireEvent.click(screen.getByRole('button', { name: /live audio/i }));
     expect(onToggleUnsquelched).toHaveBeenCalledTimes(1);
@@ -363,7 +362,6 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2)', () => {
 
   test('ChannelSidebar supports Rust /api/radio/presets schema (numeric id, category, frequencies)', () => {
     const onActivateChannel = vi.fn();
-    const onFocusSlot = vi.fn();
 
     const rustPresets: RadioPreset[] = [
       {
@@ -385,9 +383,7 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2)', () => {
         presets={rustPresets}
         activeChannelId={42}
         channels={[]}
-        focusedSlot={0}
         onActivateChannel={onActivateChannel}
-        onFocusSlot={onFocusSlot}
       />
     );
 
@@ -541,7 +537,6 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2)', () => {
       const onActivateChannel = vi
         .fn()
         .mockRejectedValue(new Error('Span exceeds sample rate bandwidth (400)'));
-      const onFocusSlot = vi.fn().mockRejectedValue(new Error('Slot not active (400)'));
 
       const presets: RadioPreset[] = [
         {
@@ -559,9 +554,7 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2)', () => {
           presets={presets}
           activeChannelId={null}
           channels={[]}
-          focusedSlot={0}
           onActivateChannel={onActivateChannel}
-          onFocusSlot={onFocusSlot}
         />
       );
 

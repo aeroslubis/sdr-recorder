@@ -89,7 +89,9 @@ CREATE TABLE IF NOT EXISTS system_settings (
     waterfall_min_db REAL NOT NULL DEFAULT -105.0,
     waterfall_max_db REAL NOT NULL DEFAULT -15.0,
     waterfall_auto_range INTEGER NOT NULL DEFAULT 1,
-    waterfall_fps INTEGER NOT NULL DEFAULT 20
+    waterfall_fps INTEGER NOT NULL DEFAULT 20,
+    waterfall_dc_spike_removal INTEGER NOT NULL DEFAULT 1,
+    waterfall_dc_spike_width_hz INTEGER NOT NULL DEFAULT 4000
 );
 
 CREATE TABLE IF NOT EXISTS active_channels (
@@ -124,6 +126,11 @@ const SYSTEM_SETTINGS_COLUMN_MIGRATIONS: &[(&str, &str)] = &[
     ("waterfall_max_db", "REAL NOT NULL DEFAULT -15.0"),
     ("waterfall_auto_range", "INTEGER NOT NULL DEFAULT 1"),
     ("waterfall_fps", "INTEGER NOT NULL DEFAULT 20"),
+    ("waterfall_dc_spike_removal", "INTEGER NOT NULL DEFAULT 1"),
+    (
+        "waterfall_dc_spike_width_hz",
+        "INTEGER NOT NULL DEFAULT 4000",
+    ),
 ];
 
 /// Open a SQLite connection configured with WAL mode, foreign keys, and a busy timeout.
@@ -208,7 +215,8 @@ pub fn get_system_settings(conn: &Connection) -> anyhow::Result<SystemSettings> 
                 max_transmission_sec, enable_squelch_tail_suppression, server_timezone,
                 waterfall_fft_size, waterfall_size, waterfall_compression,
                 waterfall_brightness_offset, waterfall_colormap,
-                waterfall_min_db, waterfall_max_db, waterfall_auto_range, waterfall_fps
+                waterfall_min_db, waterfall_max_db, waterfall_auto_range, waterfall_fps,
+                waterfall_dc_spike_removal, waterfall_dc_spike_width_hz
          FROM system_settings
          WHERE id = 1",
         [],
@@ -233,6 +241,8 @@ pub fn get_system_settings(conn: &Connection) -> anyhow::Result<SystemSettings> 
                 waterfall_max_db: row.get(16)?,
                 waterfall_auto_range: row.get(17)?,
                 waterfall_fps: row.get(18)?,
+                waterfall_dc_spike_removal: row.get(19)?,
+                waterfall_dc_spike_width_hz: row.get(20)?,
             })
         },
     )
@@ -439,8 +449,9 @@ fn seed_default_system_settings(conn: &Connection, cfg: &AppConfig) -> anyhow::R
                 max_transmission_sec, enable_squelch_tail_suppression, server_timezone,
                 waterfall_fft_size, waterfall_size, waterfall_compression,
                 waterfall_brightness_offset, waterfall_colormap,
-                waterfall_min_db, waterfall_max_db, waterfall_auto_range, waterfall_fps
-            ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                waterfall_min_db, waterfall_max_db, waterfall_auto_range, waterfall_fps,
+                waterfall_dc_spike_removal, waterfall_dc_spike_width_hz
+            ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
             params![
                 cfg.default_retention_days,
                 cfg.default_max_disk_usage_percent,
@@ -460,6 +471,8 @@ fn seed_default_system_settings(conn: &Connection, cfg: &AppConfig) -> anyhow::R
                 defaults.waterfall_max_db,
                 defaults.waterfall_auto_range,
                 defaults.waterfall_fps,
+                defaults.waterfall_dc_spike_removal,
+                defaults.waterfall_dc_spike_width_hz,
             ],
         )
         .context("failed to seed default system_settings")?;

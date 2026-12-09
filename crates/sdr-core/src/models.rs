@@ -160,6 +160,8 @@ pub struct WaterfallSettings {
     pub waterfall_max_db: f64,
     pub waterfall_auto_range: i32,
     pub waterfall_fps: u32,
+    pub waterfall_dc_spike_removal: i32,
+    pub waterfall_dc_spike_width_hz: u32,
 }
 
 impl Default for WaterfallSettings {
@@ -174,6 +176,8 @@ impl Default for WaterfallSettings {
             waterfall_max_db: -15.0,
             waterfall_auto_range: 1,
             waterfall_fps: 20,
+            waterfall_dc_spike_removal: 1,
+            waterfall_dc_spike_width_hz: 4_000,
         }
     }
 }
@@ -200,6 +204,8 @@ pub struct SystemSettings {
     pub waterfall_max_db: f64,
     pub waterfall_auto_range: i32,
     pub waterfall_fps: u32,
+    pub waterfall_dc_spike_removal: i32,
+    pub waterfall_dc_spike_width_hz: u32,
 }
 
 impl Default for SystemSettings {
@@ -225,6 +231,8 @@ impl Default for SystemSettings {
             waterfall_max_db: wf.waterfall_max_db,
             waterfall_auto_range: wf.waterfall_auto_range,
             waterfall_fps: wf.waterfall_fps,
+            waterfall_dc_spike_removal: wf.waterfall_dc_spike_removal,
+            waterfall_dc_spike_width_hz: wf.waterfall_dc_spike_width_hz,
         }
     }
 }
@@ -248,6 +256,8 @@ impl From<&SystemSettings> for WaterfallSettings {
             waterfall_max_db: s.waterfall_max_db,
             waterfall_auto_range: s.waterfall_auto_range,
             waterfall_fps: s.waterfall_fps,
+            waterfall_dc_spike_removal: s.waterfall_dc_spike_removal,
+            waterfall_dc_spike_width_hz: s.waterfall_dc_spike_width_hz,
         }
     }
 }

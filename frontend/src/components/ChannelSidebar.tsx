@@ -16,14 +16,12 @@ export interface ChannelSidebarProps {
   presets: RadioPreset[];
   activeChannelId?: string | number | null;
   channels?: ChannelTelemetry[];
-  focusedSlot?: number;
   liveUnsquelched?: boolean;
   channelError?: string | null;
   onDismissChannelError?: () => void;
   onActivateChannel?: (presetId: string | number) => void | Promise<void>;
-  onFocusSlot: (slot: number) => void | Promise<void>;
-  onSquelchChange?: (slot: number, thresholdDbfs: number) => void | Promise<void>;
-  onAutoSquelch?: (slot: number) => void | Promise<void>;
+  onSquelchChange?: (thresholdDbfs: number) => void | Promise<void>;
+  onAutoSquelch?: () => void | Promise<void>;
   onToggleUnsquelched?: () => void;
   className?: string;
 }
@@ -58,19 +56,17 @@ function getPresetGroupLabel(preset: RadioPreset): string {
 }
 
 /**
- * Left Channel Directory, Active Sub-Channels CH1..CH3 Focus Strip,
- * and Focused Sub-Channel RF/Squelch control panel.
+ * Left Channel Directory, active sub-channel status, and a single
+ * channel-wide RF/Squelch control (applies to every frequency).
  */
 export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
   presets,
   activeChannelId = null,
   channels = [],
-  focusedSlot = 0,
   liveUnsquelched = false,
   channelError = null,
   onDismissChannelError,
   onActivateChannel,
-  onFocusSlot,
   onSquelchChange,
   onAutoSquelch,
   onToggleUnsquelched,
@@ -98,14 +94,24 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
     }
   };
 
-  const handleSlotFocus = async (slot: number) => {
+  const handleSquelchChange = async (thresholdDbfs: number) => {
     setLocalError(null);
-    onDismissChannelError?.();
     try {
-      await Promise.resolve(onFocusSlot(slot));
+      await Promise.resolve(onSquelchChange?.(thresholdDbfs));
     } catch (err: unknown) {
       setLocalError(
-        err instanceof Error && err.message ? err.message : 'Failed to focus sub-channel'
+        err instanceof Error && err.message ? err.message : 'Failed to update squelch'
+      );
+    }
+  };
+
+  const handleAutoSquelch = async () => {
+    setLocalError(null);
+    try {
+      await Promise.resolve(onAutoSquelch?.());
+    } catch (err: unknown) {
+      setLocalError(
+        err instanceof Error && err.message ? err.message : 'Failed to auto-squelch'
       );
     }
   };
@@ -143,17 +149,25 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
     return Array.from(groups.entries());
   }, [presets, searchQuery]);
 
-  const focusedChannel = useMemo(() => {
+  // One shared squelch threshold for the whole active channel.
+  const squelchSummary = useMemo(() => {
     if (channels.length === 0) return null;
-    return channels.find((ch) => ch.slot === focusedSlot) ?? channels[0];
-  }, [channels, focusedSlot]);
+    const primary = channels[0];
+    return {
+      threshold: primary.squelch_threshold,
+      metric: Math.max(...channels.map((ch) => ch.squelch_metric_dbfs)),
+      rfRssi: Math.max(...channels.map((ch) => ch.rf_rssi_dbfs)),
+      open: channels.some((ch) => ch.squelch_open),
+      count: channels.length,
+    };
+  }, [channels]);
 
   return (
     <aside
       className={`w-full h-full min-h-0 flex flex-col bg-ui-bg text-ui-text select-none overflow-hidden ${className}`}
       aria-label="Channel Sidebar"
     >
-      {/* 1. Active Sub-Channels CH1..CH3 Focus Strip */}
+      {/* 1. Active Sub-Channels CH1..CH3 */}
       <div className="p-3 border-b border-ui-border bg-ui-surface space-y-2">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ui-muted">
@@ -172,7 +186,6 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
         ) : (
           <div className="space-y-1.5">
             {channels.map((ch) => {
-              const isFocused = ch.slot === (focusedChannel?.slot ?? focusedSlot);
               const stateBadge = ch.recording
                 ? 'REC'
                 : ch.squelch_open
@@ -185,16 +198,9 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                 : 'bg-ui-elevated text-ui-muted border-ui-border';
 
               return (
-                <button
+                <div
                   key={ch.slot}
-                  type="button"
-                  onClick={() => void handleSlotFocus(ch.slot)}
-                  aria-pressed={isFocused}
-                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-inputs border text-left transition-colors cursor-pointer ${
-                    isFocused
-                      ? 'bg-ui-accent/15 border-ui-accent text-ui-text'
-                      : 'bg-ui-bg border-ui-border hover:border-ui-accent/50 text-ui-muted hover:text-ui-text'
-                  }`}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-inputs border bg-ui-bg border-ui-border text-ui-muted"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
@@ -216,33 +222,33 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                   >
                     {stateBadge}
                   </span>
-                </button>
+                </div>
               );
             })}
           </div>
         )}
       </div>
 
-      {/* 2. Focused Sub-Channel RF / Squelch Details */}
-      {focusedChannel && (
+      {/* 2. Channel-wide RF / Squelch control */}
+      {squelchSummary && (
         <div className="p-3 border-b border-ui-border bg-ui-surface/80 space-y-2.5">
           <div className="flex items-center justify-between text-[11px]">
             <span className="font-semibold uppercase tracking-wider text-ui-muted">
-              Focused: CH{focusedChannel.slot + 1}
+              Channel Squelch
             </span>
-            <span className="font-mono text-ui-text">
-              {formatFreqMHz(focusedChannel.frequency_hz)} MHz · {focusedChannel.modulation}
+            <span className="font-mono text-ui-muted">
+              {squelchSummary.count} {squelchSummary.count === 1 ? 'frequency' : 'frequencies'}
             </span>
           </div>
 
           <SMeterBar
-            rssi={focusedChannel.squelch_metric_dbfs}
-            squelchMetricDbfs={focusedChannel.squelch_metric_dbfs}
-            rfRssiDbfs={focusedChannel.rf_rssi_dbfs}
-            squelchThreshold={focusedChannel.squelch_threshold}
-            squelchOpen={focusedChannel.squelch_open}
+            rssi={squelchSummary.metric}
+            squelchMetricDbfs={squelchSummary.metric}
+            rfRssiDbfs={squelchSummary.rfRssi}
+            squelchThreshold={squelchSummary.threshold}
+            squelchOpen={squelchSummary.open}
             onSquelchChange={(val) => {
-              void Promise.resolve(onSquelchChange?.(focusedChannel.slot, val)).catch(() => {});
+              void handleSquelchChange(val);
             }}
           />
 
@@ -250,7 +256,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
             <button
               type="button"
               onClick={() => {
-                void Promise.resolve(onAutoSquelch?.(focusedChannel.slot)).catch(() => {});
+                void handleAutoSquelch();
               }}
               aria-label="Auto-Squelch"
               className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-buttons bg-ui-elevated border border-ui-border hover:border-ui-accent text-[11px] font-mono text-ui-text transition-colors cursor-pointer"

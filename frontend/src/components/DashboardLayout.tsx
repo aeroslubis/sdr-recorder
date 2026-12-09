@@ -323,6 +323,11 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
           waterfall_auto_range:
             data.waterfall_auto_range !== undefined ? Boolean(data.waterfall_auto_range) : true,
           waterfall_fps: data.waterfall_fps ?? 20,
+          waterfall_dc_spike_removal:
+            data.waterfall_dc_spike_removal !== undefined
+              ? Boolean(data.waterfall_dc_spike_removal)
+              : true,
+          waterfall_dc_spike_width_hz: data.waterfall_dc_spike_width_hz ?? 4000,
         });
       })
       .catch(() => {});
@@ -555,66 +560,37 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
     }
   };
 
-  const handleFocusSlot = async (slot: number) => {
-    const prevSlot = focusedSlotRef.current;
-    setChannelError(null);
-    setFocusedSlot(slot);
-    focusedSlotRef.current = slot;
-    try {
-      const res = await authFetch('/api/radio/focus', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slot }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (typeof data.focused_slot === 'number') {
-          setFocusedSlot(data.focused_slot);
-          focusedSlotRef.current = data.focused_slot;
-        }
-      } else {
-        setFocusedSlot(prevSlot);
-        focusedSlotRef.current = prevSlot;
-        setChannelError(await parseApiError(res, 'Failed to focus sub-channel'));
+  const handleSquelchChange = async (thresholdDbfs: number) => {
+    const slots = channels.map((ch) => ch.slot);
+    setChannels((prev) =>
+      prev.map((ch) => ({ ...ch, squelch_threshold: thresholdDbfs }))
+    );
+    // Apply the same threshold to every frequency in the active channel.
+    for (const slot of slots) {
+      try {
+        await authFetch('/api/radio/tune', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ slot, squelch_threshold: thresholdDbfs }),
+        });
+      } catch {
+        // Keep updating the remaining slots even if one request fails.
       }
-    } catch (err: unknown) {
-      setFocusedSlot(prevSlot);
-      focusedSlotRef.current = prevSlot;
-      setChannelError(
-        err instanceof Error && err.message ? err.message : 'Failed to focus sub-channel'
-      );
     }
   };
 
-  const handleSquelchChange = async (slot: number, thresholdDbfs: number) => {
-    setChannels((prev) =>
-      prev.map((ch) => (ch.slot === slot ? { ...ch, squelch_threshold: thresholdDbfs } : ch))
-    );
+  const handleAutoSquelch = async () => {
     try {
-      await authFetch('/api/radio/tune', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slot, squelch_threshold: thresholdDbfs }),
-      });
-    } catch {}
-  };
-
-  const handleAutoSquelch = async (slot: number) => {
-    try {
+      const targetSlot = channels[0]?.slot;
       const res = await authFetch('/api/radio/auto-squelch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slot }),
+        body: JSON.stringify(targetSlot !== undefined ? { slot: targetSlot } : {}),
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (typeof data.squelch_threshold === 'number') {
-          setChannels((prev) =>
-            prev.map((ch) =>
-              ch.slot === slot ? { ...ch, squelch_threshold: data.squelch_threshold } : ch
-            )
-          );
-        }
+      if (!res.ok) return;
+      const data = await res.json();
+      if (typeof data.squelch_threshold === 'number') {
+        await handleSquelchChange(data.squelch_threshold);
       }
     } catch {}
   };
@@ -889,6 +865,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
       body: JSON.stringify({
         ...newWf,
         waterfall_auto_range: newWf.waterfall_auto_range ? 1 : 0,
+        waterfall_dc_spike_removal: newWf.waterfall_dc_spike_removal ? 1 : 0,
       }),
     });
     if (!res.ok) {
@@ -952,18 +929,16 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
 
       {/* 2. Single-Screen 3-Column Control Room (All columns simultaneously visible) */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* Left Column: Channel Directory + CH1..CH3 Focus Strip + Squelch Controls */}
+        {/* Left Column: Channel Directory + Active Sub-Channels + Channel Squelch */}
         <div className="w-72 xl:w-80 shrink-0 border-r border-ui-border bg-ui-surface h-full min-h-0 flex flex-col overflow-hidden">
           <ChannelSidebar
             presets={presets}
             activeChannelId={activeChannelId}
             channels={channels}
-            focusedSlot={focusedSlot}
             liveUnsquelched={liveUnsquelched}
             channelError={channelError}
             onDismissChannelError={() => setChannelError(null)}
             onActivateChannel={handleActivateChannel}
-            onFocusSlot={handleFocusSlot}
             onSquelchChange={handleSquelchChange}
             onAutoSquelch={handleAutoSquelch}
             onToggleUnsquelched={handleToggleUnsquelched}

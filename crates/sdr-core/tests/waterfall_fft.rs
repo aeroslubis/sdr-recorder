@@ -243,16 +243,18 @@ fn test_server_side_zoom_slices_full_fft_resolution_without_pixelation() {
     );
 
     let (max_bin, &max_val) = payload.iter().enumerate().max_by_key(|&(_, v)| v).unwrap();
-    let expected_bin =
-        ((434_750_000.0 - (parsed_center as f64 - parsed_span as f64 * 0.5))
-            / parsed_span as f64
-            * 1024.0)
-            .round() as isize;
+    let expected_bin = ((434_750_000.0 - (parsed_center as f64 - parsed_span as f64 * 0.5))
+        / parsed_span as f64
+        * 1024.0)
+        .round() as isize;
     assert!(
         (max_bin as isize - expected_bin).abs() <= 4,
         "zoomed peak expected near bin {expected_bin}, got {max_bin} (val={max_val})"
     );
-    assert!(max_val > 190, "zoomed carrier peak should remain sharp and strong");
+    assert!(
+        max_val > 190,
+        "zoomed carrier peak should remain sharp and strong"
+    );
 }
 
 #[test]
@@ -272,6 +274,43 @@ fn test_clear_pending_drops_partial_buffer() {
     assert!(proc
         .process_block(&iq[..1500], 145_000_000, sample_rate)
         .is_some());
+}
+
+#[test]
+fn test_dc_spike_removal_interpolates_tuner_center_spur() {
+    let sample_rate: u32 = 2_048_000;
+    let center_freq_hz: u64 = 434_900_000;
+    let fft_size: usize = 16_384;
+    let output_bins: usize = 512;
+
+    // A narrow spur ~1.2 kHz off the tuner center survives block-mean removal.
+    let raw = generate_u8_iq_tone(fft_size, sample_rate as f64, 1_200.0, 0.6, 0.0, 0.0);
+    let mut iq = Vec::new();
+    u8_iq_to_complex(&raw, &mut iq);
+
+    let mut proc_raw = WaterfallProcessor::new(fft_size, output_bins, 0, false);
+    let frame_raw = proc_raw
+        .process_block(&iq, center_freq_hz, sample_rate)
+        .expect("raw frame should emit");
+    let (_, _, _, _, _, _, _, payload_raw) = parse_waterfall_header(&frame_raw);
+    let raw_peak = *payload_raw[254..=258].iter().max().unwrap();
+
+    let mut proc_clean = WaterfallProcessor::new(fft_size, output_bins, 0, false);
+    proc_clean.set_dc_spike_removal(true, 4_000);
+    let frame_clean = proc_clean
+        .process_block(&iq, center_freq_hz, sample_rate)
+        .expect("suppressed frame should emit");
+    let (_, _, _, _, _, _, _, payload_clean) = parse_waterfall_header(&frame_clean);
+    let clean_peak = *payload_clean[254..=258].iter().max().unwrap();
+
+    assert!(
+        raw_peak > 170,
+        "spur should be strong before suppression (got {raw_peak})"
+    );
+    assert!(
+        raw_peak as i32 - clean_peak as i32 > 30,
+        "DC spike suppression should flatten the center spur (raw={raw_peak}, clean={clean_peak})"
+    );
 }
 
 #[test]

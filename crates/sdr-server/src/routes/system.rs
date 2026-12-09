@@ -66,6 +66,8 @@ struct SystemSettingsUpdate {
     waterfall_max_db: Option<f64>,
     waterfall_auto_range: Option<i32>,
     waterfall_fps: Option<u32>,
+    waterfall_dc_spike_removal: Option<i32>,
+    waterfall_dc_spike_width_hz: Option<u32>,
 }
 
 async fn get_stats(_user: AuthenticatedUser, State(state): State<AppState>) -> Json<Value> {
@@ -169,9 +171,10 @@ async fn update_settings(
                 max_transmission_sec, enable_squelch_tail_suppression, server_timezone,
                 waterfall_fft_size, waterfall_size, waterfall_compression,
                 waterfall_brightness_offset, waterfall_colormap,
-                waterfall_min_db, waterfall_max_db, waterfall_auto_range, waterfall_fps
+                waterfall_min_db, waterfall_max_db, waterfall_auto_range, waterfall_fps,
+                waterfall_dc_spike_removal, waterfall_dc_spike_width_hz
             ) VALUES (
-                1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18
+                1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20
             )
             ON CONFLICT(id) DO UPDATE SET
                 retention_days = excluded.retention_days,
@@ -191,7 +194,9 @@ async fn update_settings(
                 waterfall_min_db = excluded.waterfall_min_db,
                 waterfall_max_db = excluded.waterfall_max_db,
                 waterfall_auto_range = excluded.waterfall_auto_range,
-                waterfall_fps = excluded.waterfall_fps",
+                waterfall_fps = excluded.waterfall_fps,
+                waterfall_dc_spike_removal = excluded.waterfall_dc_spike_removal,
+                waterfall_dc_spike_width_hz = excluded.waterfall_dc_spike_width_hz",
             params![
                 updated.retention_days,
                 updated.max_disk_usage_percent,
@@ -211,6 +216,8 @@ async fn update_settings(
                 updated.waterfall_max_db,
                 updated.waterfall_auto_range,
                 updated.waterfall_fps,
+                updated.waterfall_dc_spike_removal,
+                updated.waterfall_dc_spike_width_hz,
             ],
         )?;
         if mirror_pre_roll || mirror_hang_time {
@@ -381,6 +388,24 @@ fn merge_and_validate_settings(
         ));
     }
 
+    let waterfall_dc_spike_removal = payload
+        .waterfall_dc_spike_removal
+        .unwrap_or(current.waterfall_dc_spike_removal);
+    if !(0..=1).contains(&waterfall_dc_spike_removal) {
+        return Err(ApiError::bad_request(
+            "waterfall_dc_spike_removal must be 0 or 1",
+        ));
+    }
+
+    let waterfall_dc_spike_width_hz = payload
+        .waterfall_dc_spike_width_hz
+        .unwrap_or(current.waterfall_dc_spike_width_hz);
+    if !(500..=20_000).contains(&waterfall_dc_spike_width_hz) {
+        return Err(ApiError::bad_request(
+            "waterfall_dc_spike_width_hz must be between 500 and 20000",
+        ));
+    }
+
     Ok(SystemSettings {
         id: 1,
         retention_days,
@@ -401,6 +426,8 @@ fn merge_and_validate_settings(
         waterfall_max_db,
         waterfall_auto_range,
         waterfall_fps,
+        waterfall_dc_spike_removal,
+        waterfall_dc_spike_width_hz,
     })
 }
 
@@ -424,6 +451,8 @@ fn serialize_settings_without_id(s: &SystemSettings) -> Value {
         "waterfall_max_db": s.waterfall_max_db,
         "waterfall_auto_range": s.waterfall_auto_range,
         "waterfall_fps": s.waterfall_fps,
+        "waterfall_dc_spike_removal": s.waterfall_dc_spike_removal,
+        "waterfall_dc_spike_width_hz": s.waterfall_dc_spike_width_hz,
     })
 }
 

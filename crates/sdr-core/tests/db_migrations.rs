@@ -85,6 +85,8 @@ fn test_fresh_init_seeds_admin_12345_and_defaults() {
     assert!((sys.waterfall_max_db - (-15.0)).abs() < 1e-6);
     assert_eq!(sys.waterfall_auto_range, 1);
     assert_eq!(sys.waterfall_fps, 20);
+    assert_eq!(sys.waterfall_dc_spike_removal, 1);
+    assert_eq!(sys.waterfall_dc_spike_width_hz, 4000);
 
     // Verify active_channels has slot 0 seeded from radio_config
     let active = get_active_channels(&conn).expect("get_active_channels");
@@ -307,6 +309,8 @@ fn test_upgrade_v1_database_preserves_data_and_bcrypt() {
         "waterfall_max_db",
         "waterfall_auto_range",
         "waterfall_fps",
+        "waterfall_dc_spike_removal",
+        "waterfall_dc_spike_width_hz",
     ] {
         assert!(
             sys_cols.contains(expected_col),
@@ -333,6 +337,8 @@ fn test_upgrade_v1_database_preserves_data_and_bcrypt() {
     assert!((sys.waterfall_max_db - (-15.0)).abs() < 1e-6);
     assert_eq!(sys.waterfall_auto_range, 1);
     assert_eq!(sys.waterfall_fps, 20);
+    assert_eq!(sys.waterfall_dc_spike_removal, 1);
+    assert_eq!(sys.waterfall_dc_spike_width_hz, 4000);
 
     // 5. active_channels slot 0 seeded from radio_config
     let active = get_active_channels(&conn).expect("get_active_channels");

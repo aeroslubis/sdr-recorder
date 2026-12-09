@@ -723,9 +723,8 @@ impl IngestEngine {
         let _ = worker_done_rx.await;
         source.shutdown().await;
 
-        let is_intentional_restart = !self.shutdown_flag.load(Ordering::SeqCst)
-            && cycle_err.is_none()
-            && {
+        let is_intentional_restart =
+            !self.shutdown_flag.load(Ordering::SeqCst) && cycle_err.is_none() && {
                 let guard = self.shared.lock().expect("ingest shared lock poisoned");
                 guard.pending_restart
                     || expected_generation.is_some_and(|expected| guard.rf_generation != expected)
@@ -1162,6 +1161,10 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
             .eq_ignore_ascii_case("zstd"),
     );
     waterfall.set_view_range(ctx.waterfall_view.0, ctx.waterfall_view.1);
+    waterfall.set_dc_spike_removal(
+        ctx.settings.waterfall_dc_spike_removal != 0,
+        ctx.settings.waterfall_dc_spike_width_hz,
+    );
     let mut dsp = MultiChannelDsp::new(
         ctx.tuner_center_hz,
         ctx.sample_rate,
@@ -1339,6 +1342,10 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
                     settings.waterfall_size as usize,
                     settings.waterfall_brightness_offset,
                     settings.waterfall_compression.eq_ignore_ascii_case("zstd"),
+                );
+                waterfall.set_dc_spike_removal(
+                    settings.waterfall_dc_spike_removal != 0,
+                    settings.waterfall_dc_spike_width_hz,
                 );
                 ctx.settings = settings;
             }

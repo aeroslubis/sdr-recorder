@@ -26,6 +26,8 @@ pub struct WaterfallProcessor {
     output_bins: usize,
     brightness_offset_db: i32,
     use_zstd: bool,
+    dc_spike_removal: bool,
+    dc_spike_width_hz: u32,
     view_start_ratio: f64,
     view_end_ratio: f64,
     fft: Arc<dyn Fft<f32>>,
@@ -58,6 +60,8 @@ impl WaterfallProcessor {
             output_bins,
             brightness_offset_db,
             use_zstd,
+            dc_spike_removal: false,
+            dc_spike_width_hz: 4_000,
             view_start_ratio: 0.0,
             view_end_ratio: 1.0,
             fft,
@@ -80,15 +84,23 @@ impl WaterfallProcessor {
         let mut s = start_ratio.clamp(0.0, 1.0 - MIN_ZOOM_SPAN_RATIO);
         let mut e = end_ratio.clamp(MIN_ZOOM_SPAN_RATIO, 1.0);
         if e - s < MIN_ZOOM_SPAN_RATIO {
-            let mid = ((s + e) * 0.5).clamp(
-                MIN_ZOOM_SPAN_RATIO * 0.5,
-                1.0 - MIN_ZOOM_SPAN_RATIO * 0.5,
-            );
+            let mid =
+                ((s + e) * 0.5).clamp(MIN_ZOOM_SPAN_RATIO * 0.5, 1.0 - MIN_ZOOM_SPAN_RATIO * 0.5);
             s = mid - MIN_ZOOM_SPAN_RATIO * 0.5;
             e = mid + MIN_ZOOM_SPAN_RATIO * 0.5;
         }
         self.view_start_ratio = s;
         self.view_end_ratio = e;
+    }
+
+    /// Enable or disable DC-spike suppression around the tuner center frequency.
+    ///
+    /// RTL-SDR dongles often show a persistent spur near the local oscillator that survives
+    /// simple block-mean removal because it is not exactly at baseband DC. When enabled, the
+    /// affected FFT bins are replaced by a linear interpolation between the surrounding bins.
+    pub fn set_dc_spike_removal(&mut self, enabled: bool, width_hz: u32) {
+        self.dc_spike_removal = enabled;
+        self.dc_spike_width_hz = width_hz.max(1);
     }
 
     /// Discard any partial buffered IQ samples when pausing waterfall processing.
@@ -219,10 +231,59 @@ impl WaterfallProcessor {
         }
     }
 
+    /// Replace the FFT bins covering the tuner-center DC spur with a linear interpolation of the
+    /// neighbouring bins, so the RTL-SDR LO leakage does not dominate the waterfall.
+    fn suppress_dc_spike(&mut self, sample_rate: u32) {
+        if !self.dc_spike_removal || self.fft_size < 4 || sample_rate == 0 {
+            return;
+        }
+        let n = self.fft_size;
+        let bin_hz = sample_rate as f32 / n as f32;
+        if !bin_hz.is_finite() || bin_hz <= 0.0 {
+            return;
+        }
+
+        let half = ((self.dc_spike_width_hz as f32 / bin_hz) * 0.5).ceil() as usize;
+        if half == 0 {
+            return;
+        }
+        let dc = n / 2;
+        let start = dc.saturating_sub(half);
+        let end = (dc + half).min(n - 1);
+        if start > end {
+            return;
+        }
+
+        // Average a few bins just outside the guard so a single noisy bin does not skew the fill.
+        const EDGE_BINS: usize = 4;
+        let left_lo = start.saturating_sub(EDGE_BINS);
+        let right_hi = (end + 1 + EDGE_BINS).min(n);
+
+        let left = if left_lo < start {
+            self.shifted_pwr[left_lo..start].iter().sum::<f32>() / (start - left_lo) as f32
+        } else {
+            self.shifted_pwr[end]
+        };
+        let right = if end + 1 < right_hi {
+            self.shifted_pwr[end + 1..right_hi].iter().sum::<f32>() / (right_hi - end - 1) as f32
+        } else {
+            self.shifted_pwr[start]
+        };
+
+        let count = end - start + 1;
+        for idx in start..=end {
+            let t = if count > 1 {
+                (idx - start) as f32 / (count - 1) as f32
+            } else {
+                0.5
+            };
+            self.shifted_pwr[idx] = left + (right - left) * t;
+        }
+    }
+
     fn downsample_and_quantize(&mut self, center_freq_hz: u64, sample_rate: u32) -> (u64, u32) {
         let n = self.fft_size;
-        let is_full_view =
-            self.view_start_ratio <= 1e-6 && self.view_end_ratio >= 1.0 - 1e-6;
+        let is_full_view = self.view_start_ratio <= 1e-6 && self.view_end_ratio >= 1.0 - 1e-6;
         let (i0, i1, frame_center_hz, frame_span_hz) = if is_full_view {
             (0usize, n, center_freq_hz, sample_rate)
         } else {
@@ -235,9 +296,18 @@ impl WaterfallProcessor {
             let full_start = center_freq_hz as f64 - (sample_rate as f64) * 0.5;
             let view_center =
                 full_start + ((actual_start + actual_end) * 0.5) * (sample_rate as f64);
-            let view_span = ((actual_end - actual_start) * sample_rate as f64).round().max(1.0);
-            (i0, i1, view_center.round().max(0.0) as u64, view_span as u32)
+            let view_span = ((actual_end - actual_start) * sample_rate as f64)
+                .round()
+                .max(1.0);
+            (
+                i0,
+                i1,
+                view_center.round().max(0.0) as u64,
+                view_span as u32,
+            )
         };
+
+        self.suppress_dc_spike(sample_rate);
 
         let visible_bins = (i1 - i0).max(1);
         let db_span = WATERFALL_MAX_DB - WATERFALL_MIN_DB;
