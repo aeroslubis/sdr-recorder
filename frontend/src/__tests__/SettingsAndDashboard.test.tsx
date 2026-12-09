@@ -6,6 +6,7 @@ import { SettingsModal } from '../components/SettingsModal';
 import { DashboardLayout } from '../components/DashboardLayout';
 
 const mockPlayTaggedPcmFrame = vi.fn();
+const mockPlayTaggedUlawFrame = vi.fn();
 
 vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({
@@ -32,6 +33,7 @@ vi.mock('../audio/WebAudioPlayer', () => ({
     setDspFilter = vi.fn();
     playPcmChunk = vi.fn();
     playTaggedPcmFrame = mockPlayTaggedPcmFrame;
+    playTaggedUlawFrame = mockPlayTaggedUlawFrame;
     getAnalyser = vi.fn().mockReturnValue(null);
   },
 }));
@@ -60,6 +62,10 @@ function build0x01PcmFrame(slot: number, samples: number[]): Uint8Array {
   return new Uint8Array(buf);
 }
 
+function build0x03UlawFrame(slot: number, ulaw: number[]): Uint8Array {
+  return new Uint8Array([0x03, slot, ...ulaw]);
+}
+
 describe('Task 10: 7-Tab SettingsModal & Single-Screen DashboardLayout', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -67,6 +73,7 @@ describe('Task 10: 7-Tab SettingsModal & Single-Screen DashboardLayout', () => {
     document.documentElement.classList.remove('dark', 'light');
     document.documentElement.removeAttribute('data-theme');
     mockPlayTaggedPcmFrame.mockClear();
+    mockPlayTaggedUlawFrame.mockClear();
   });
 
   afterEach(() => {
@@ -521,16 +528,19 @@ describe('Task 10: 7-Tab SettingsModal & Single-Screen DashboardLayout', () => {
     );
     barRectSpy.mockRestore();
 
-    // Push binary 0x01 PCM frame and binary 0x02 waterfall frame
+    // Push binary 0x01 PCM frame, 0x03 μ-law frame, and 0x02 waterfall frame
     const pcmFrame = build0x01PcmFrame(1, [100, -100, 200, -200]);
+    const ulawFrame = build0x03UlawFrame(1, [0xff, 0x7f, 0x00]);
     const wfFrame = build0x02Frame(434750000, 2048000, new Uint8Array([10, 40, 120, 220]));
 
     act(() => {
       activeSocket.onmessage?.({ data: pcmFrame.buffer });
+      activeSocket.onmessage?.({ data: ulawFrame.buffer });
       activeSocket.onmessage?.({ data: wfFrame.buffer });
     });
 
     expect(mockPlayTaggedPcmFrame).toHaveBeenCalledWith(expect.any(Uint8Array), 1, 24000);
+    expect(mockPlayTaggedUlawFrame).toHaveBeenCalledWith(expect.any(Uint8Array), 1, 8000);
 
     // Toggle Live Audio Unsquelch button -> sends set_unsquelched over WS
     fireEvent.click(screen.getByRole('button', { name: /live audio unsquelch/i }));

@@ -239,4 +239,44 @@ describe('WebAudioPlayer DSP Engine', () => {
       (globalThis as any).AudioContext = OrigAudioCtx;
     }
   });
+
+  test('playTaggedUlawFrame decodes 8 kHz μ-law and filters by slot', () => {
+    const mockChannelData = new Float32Array(3);
+    const mockBuffer = {
+      duration: 3 / 8000,
+      getChannelData: vi.fn(() => mockChannelData),
+    };
+    const mockSource = {
+      buffer: null as any,
+      connect: vi.fn(),
+      start: vi.fn(),
+    };
+    const createBufferSpy = vi.fn(() => mockBuffer);
+    const createBufferSourceSpy = vi.fn(() => mockSource);
+
+    const OrigAudioCtx = (globalThis as any).AudioContext;
+    (globalThis as any).AudioContext = class extends OrigAudioCtx {
+      createBuffer = createBufferSpy;
+      createBufferSource = createBufferSourceSpy;
+    };
+
+    try {
+      const player = new WebAudioPlayer();
+      const frame = new Uint8Array([0x03, 1, 0xff, 0x7f, 0x00]);
+
+      player.playTaggedUlawFrame(frame, 0);
+      expect(createBufferSpy).not.toHaveBeenCalled();
+
+      player.playTaggedUlawFrame(frame, 1);
+      expect(createBufferSpy).toHaveBeenCalledWith(1, 3, 8000);
+      expect(mockChannelData[0]).toBeCloseTo(0, 4);
+      expect(mockChannelData[1]).toBeCloseTo(0, 4);
+      expect(mockChannelData[2]).toBeLessThan(-0.9);
+      expect(mockSource.start).toHaveBeenCalled();
+
+      player.destroy();
+    } finally {
+      (globalThis as any).AudioContext = OrigAudioCtx;
+    }
+  });
 });

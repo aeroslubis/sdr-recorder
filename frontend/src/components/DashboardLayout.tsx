@@ -511,6 +511,10 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
           if (volumeRef.current > 0 && audioPlayerRef.current) {
             audioPlayerRef.current.playTaggedPcmFrame(bytes, focusedSlotRef.current, 24000);
           }
+        } else if (bytes[0] === 0x03) {
+          if (volumeRef.current > 0 && audioPlayerRef.current) {
+            audioPlayerRef.current.playTaggedUlawFrame(bytes, focusedSlotRef.current, 8000);
+          }
         } else if (bytes[0] === 0x02) {
           try {
             const decoded = decodeWaterfallFrame(bytes);

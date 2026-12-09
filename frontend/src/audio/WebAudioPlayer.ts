@@ -2,6 +2,8 @@
  * Web Audio Player with DSP Speech Bandpass Filter (300Hz - 3kHz) and Gain Control.
  */
 
+import { ULAW_SAMPLE_RATE, ulawBytesToPcmBytes } from './ulaw';
+
 export class WebAudioPlayer {
   private audioContext: AudioContext | null = null;
   private audio: HTMLAudioElement;
@@ -214,6 +216,23 @@ export class WebAudioPlayer {
   }
 
   /**
+   * Plays a tagged low-bandwidth live frame `[0x03][slot: u8][G.711 μ-law mono 8kHz]`.
+   */
+  public playTaggedUlawFrame(
+    frame: ArrayBuffer | Uint8Array,
+    expectedSlot?: number,
+    sampleRate: number = ULAW_SAMPLE_RATE
+  ): void {
+    const bytes = frame instanceof Uint8Array ? frame : new Uint8Array(frame);
+    if (bytes.byteLength < 3 || bytes[0] !== 0x03) return;
+
+    const slot = bytes[1];
+    if (expectedSlot !== undefined && slot !== expectedSlot) return;
+
+    this.playPcmChunk(ulawBytesToPcmBytes(bytes.subarray(2)), sampleRate);
+  }
+
+  /**
    * Plays live PCM 16-bit signed LE audio chunks (mono, 24000 Hz) with low latency scheduling.
    */
   public playPcmChunk(pcmData: ArrayBuffer | Uint8Array, sampleRate: number = 24000): void {
@@ -265,8 +284,10 @@ export class WebAudioPlayer {
     }
 
     const now = this.audioContext.currentTime;
-    if (this.nextPlayTime < now || this.nextPlayTime > now + 0.35) {
-      this.nextPlayTime = now + 0.02;
+    // Keep a slightly deeper jitter buffer for WAN/WireGuard links, but resynchronize
+    // when it grows beyond one second so latency does not accumulate indefinitely.
+    if (this.nextPlayTime < now || this.nextPlayTime > now + 1.0) {
+      this.nextPlayTime = now + 0.06;
     }
 
     try {

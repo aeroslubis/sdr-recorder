@@ -14,6 +14,7 @@ Single-binary **Rust + React** 24/7 radio monitoring and recording system for RT
 - **Wideband DSP Engine (`crates/sdr-core`):** Streams `2.048 MSPS` (default) from `rtl_sdr` and feeds:
   - **1–3 Concurrent Sub-Channels (`AM`, `NFM`, `WFM`, `USB`, `LSB`):** Independent NCO frequency shifting, CIC-3 + polyphase FIR decimation, hybrid squelch, pre-roll ring buffer, and auto-focus to the active speaking channel.
   - **RF Waterfall:** 4-term Blackman-Harris FFT (`4096–65536`), server-side zoom slicing (`1x–16x`), `zstd` frame compression, percentile auto-range, ADC clipping detection, and automatic FFT sleep when no WebUI client is connected.
+- **Low-Bandwidth Live Monitor:** While squelch is open, live audio is sent as G.711 μ-law at `8 kHz` (~64 kbps) and the browser decodes it with WebAudio, so monitoring stays usable over WireGuard/WAN links. The existing `0x01` 24 kHz PCM frame format remains supported as a fallback for older servers. During active speech the waterfall frame rate is capped at `8 FPS` and telemetry is slowed to `250 ms` so audio keeps priority; recordings are unaffected and still use full quality.
 - **Archiving & Retention:** Pure-Rust `wav` / `flac` (`hound`, `flacenc`) plus optional `opus` / `mp3` via `ffmpeg`. Hourly background retention purges expired calls and enforces the disk quota.
 
 ---
@@ -136,8 +137,10 @@ WantedBy=multi-user.target
 
 ## Core Operational Notes
 
-- **Channel Presets & Validation:** Save 1–3 sub-channels per preset within `0.85 * sample_rate` (max `450.000 MHz`; `Airband` `108–137 MHz`; `Ham` `144–148` / `420–450 MHz`). Tuner center automatically avoids the `±15 kHz` DC spike.
-- **Waterfall Display:** Display-only canvas with no toolbar controls, panning, or zoom gestures. The viewport automatically fits the configured channel frequencies and centers the span when several frequencies are active. Configure colormap, auto range, min/max dB, brightness, contrast, and FPS in **Settings -> Waterfall**, along with `waterfall_fft_size` (`4096`–`65536`), `waterfall_size`, and `zstd` compression.
+- **Channel Presets & Validation:** Save 1–3 sub-channels per preset within `0.85 * sample_rate` (max `450.000 MHz`; `Airband` `108–137 MHz`; `Ham` `144–148` / `420–450 MHz`). A channel has one shared mode (`AM`, `NFM`, `WFM`, `USB`, `LSB`) and one shared squelch threshold that apply to every frequency in the channel. Tuner center automatically avoids the `±15 kHz` DC spike.
+- **Channel Squelch:** The sidebar squelch slider and Auto-Squelch adjust the shared threshold for all frequencies in the active channel; there is no per-sub-channel focus control.
+- **Waterfall Display:** Display-only canvas with no toolbar controls, panning, or zoom gestures. The viewport automatically fits the configured channel frequencies and centers the span when several frequencies are active. Configure colormap, auto range, min/max dB, brightness, contrast, and FPS in **Settings -> Waterfall**, along with `waterfall_fft_size` (`4096`–`65536`), `waterfall_size`, `zstd` compression, and **Remove DC Spike** (with an adjustable suppression width in Hz) to hide the persistent RTL-SDR local-oscillator spur at the tuner center.
+- **Live Audio over Slow Links:** The WebSocket live stream uses binary tagged frames: `0x01` = 24 kHz PCM (legacy fallback), `0x02` = compressed waterfall, and `0x03` = 8 kHz G.711 μ-law audio. The browser keeps a short jitter buffer (resynchronizing above ~1 s of backlog), which absorbs WireGuard latency without building unbounded delay. Rebuild/redeploy the server binary after upgrading so both sides speak the `0x03` format; the frontend still accepts `0x01` from older servers.
 - **Dongle Settings (`Settings -> Dongle`):** Configure device index, sample rate (`2048000` default), `RF Gain` (`manual` or `auto`), direct `PPM Offset` (`-100..100`), hardware `Bias-Tee`, and `Direct Sampling`. Hardware disconnects flush active recordings and auto-retry every `1.5 s`, logging to `stdout` and `storage/logs/dongle.log`.
 
 ---

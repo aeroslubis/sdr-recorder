@@ -27,6 +27,7 @@ use tokio::process::{Child, ChildStdout, Command};
 use tokio::sync::{broadcast, mpsc, oneshot, Notify};
 use tokio::task::JoinHandle;
 
+use crate::ingest::live_audio::LiveAudioEncoder;
 use crate::state::{
     enumerate_rtl_test_devices, AutoSquelchResult, RadioDeviceInfo, ReceiverController,
     ReceiverStatus, RestartStatus,
@@ -39,6 +40,10 @@ const RECONNECT_DELAY: Duration = Duration::from_millis(1500);
 const IQ_CHUNK_MS: usize = 50;
 const TELEMETRY_INTERVAL: Duration = Duration::from_millis(95);
 const LIVE_BROADCAST_CAPACITY: usize = 256;
+/// While a conversation is open, throttle waterfall/telemetry so live audio keeps priority
+/// on slow or high-latency links (for example WireGuard over the internet).
+const AUDIO_ACTIVE_TELEMETRY_INTERVAL: Duration = Duration::from_millis(250);
+const AUDIO_ACTIVE_WATERFALL_FPS: u32 = 8;
 
 nix::ioctl_none_bad!(usbdevfs_reset, 0x5514);
 
@@ -1174,6 +1179,7 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
     dsp.set_focused_slot(ctx.focused_slot);
 
     let mut iq_buf = Vec::new();
+    let mut live_audio = LiveAudioEncoder::new();
     let mut last_telemetry_emit: Option<Instant> = None;
     let mut last_waterfall_emit: Option<Instant> = None;
     let mut prev_states: Vec<(u8, bool, bool)> = Vec::new();
@@ -1226,6 +1232,11 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
                 }
                 last_open_mask = open_mask;
 
+                let audio_active = focused_audio
+                    .as_ref()
+                    .map(|(slot, _)| telemetry.iter().any(|t| t.slot == *slot && t.squelch_open))
+                    .unwrap_or(false);
+
                 for tx in completed {
                     let _ = writer_tx.send((tx, ctx.settings.audio_format.clone()));
                 }
@@ -1233,7 +1244,12 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
                 let has_ws_subscribers = ctx.live_tx.receiver_count() > 0;
                 if has_ws_subscribers {
                     was_waterfall_active = true;
-                    let min_interval = waterfall_min_interval(ctx.settings.waterfall_fps);
+                    let waterfall_fps = if audio_active {
+                        ctx.settings.waterfall_fps.min(AUDIO_ACTIVE_WATERFALL_FPS)
+                    } else {
+                        ctx.settings.waterfall_fps
+                    };
+                    let min_interval = waterfall_min_interval(waterfall_fps);
                     let emit_wf = last_waterfall_emit
                         .map(|t| t.elapsed() >= min_interval)
                         .unwrap_or(true);
@@ -1275,10 +1291,15 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
                     ctx.focused_slot,
                 );
 
+                let telemetry_interval = if audio_active {
+                    AUDIO_ACTIVE_TELEMETRY_INTERVAL
+                } else {
+                    TELEMETRY_INTERVAL
+                };
                 let emit_telem = has_ws_subscribers
                     && (state_changed
                         || last_telemetry_emit
-                            .map(|t| t.elapsed() >= TELEMETRY_INTERVAL)
+                            .map(|t| t.elapsed() >= telemetry_interval)
                             .unwrap_or(true));
                 if emit_telem {
                     last_telemetry_emit = Some(Instant::now());
@@ -1300,13 +1321,17 @@ fn run_dsp_worker(mut ctx: DspWorkerContext, mut rx: mpsc::Receiver<DspWork>) {
                             .find(|t| t.slot == slot)
                             .map(|t| t.squelch_open)
                             .unwrap_or(false);
-                        let frame = encode_audio_frame(slot, &pcm);
+                        let frame = live_audio.encode(slot, &pcm);
                         let _ = ctx.live_tx.send(LiveBroadcastEvent::Audio {
                             slot,
                             squelch_open,
                             frame: Arc::new(frame),
                         });
+                    } else {
+                        live_audio.reset();
                     }
+                } else {
+                    live_audio.reset();
                 }
             }
             DspWork::UpdateSquelch {
@@ -1501,16 +1526,6 @@ fn build_telemetry_payload(guard: &SharedEngineState) -> TelemetryPayload {
         modulation,
         channels: guard.status.channels.clone(),
     }
-}
-
-fn encode_audio_frame(slot: u8, pcm: &[i16]) -> Vec<u8> {
-    let mut frame = Vec::with_capacity(2 + pcm.len() * 2);
-    frame.push(0x01);
-    frame.push(slot);
-    for &sample in pcm {
-        frame.extend_from_slice(&sample.to_le_bytes());
-    }
-    frame
 }
 
 fn waterfall_min_interval(fps: u32) -> Duration {

@@ -29,6 +29,7 @@ vi.mock('../audio/WebAudioPlayer', () => ({
     setDspFilter = vi.fn();
     playPcmChunk = vi.fn();
     playTaggedPcmFrame = vi.fn();
+    playTaggedUlawFrame = vi.fn();
     getAnalyser = vi.fn().mockReturnValue(null);
   },
 }));

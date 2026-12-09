@@ -413,6 +413,11 @@ async fn test_ws_live_auth_telemetry_audio_and_waterfall_frames() {
                         assert_eq!((bin.len() - 2) % 2, 0, "PCM payload must be i16 LE");
                         saw_audio_frame = true;
                     }
+                    0x03 => {
+                        assert!(bin.len() > 2, "0x03 audio frame must contain μ-law bytes");
+                        assert_eq!(bin[1], 0, "focused slot should be 0");
+                        saw_audio_frame = true;
+                    }
                     0x02 => {
                         assert!(
                             bin.len() > 24,
@@ -612,7 +617,8 @@ async fn test_request_shutdown_flushes_open_recording_and_exits_cleanly() {
 }
 
 #[tokio::test]
-async fn test_waterfall_pauses_without_subscribers_then_resumes_on_reconnect_without_dropping_audio() {
+async fn test_waterfall_pauses_without_subscribers_then_resumes_on_reconnect_without_dropping_audio(
+) {
     let (_dir, config, radio_cfg, slots, settings) = setup_test_env();
     let subs: Vec<SubChannelConfig> = slots
         .iter()
@@ -671,7 +677,7 @@ async fn test_waterfall_pauses_without_subscribers_then_resumes_on_reconnect_wit
                 saw_wf_after_attach = true;
             }
             Ok(Ok(sdr_server::ws::LiveBroadcastEvent::Audio { frame, .. })) => {
-                assert!(frame.len() > 2 && frame[0] == 0x01);
+                assert!(frame.len() > 2 && (frame[0] == 0x01 || frame[0] == 0x03));
                 saw_audio_after_attach = true;
             }
             Ok(Ok(_)) => {}
@@ -756,7 +762,10 @@ async fn test_auto_focus_switches_live_audio_and_telemetry_slot_when_secondary_c
                 }
             }
             Ok(Ok(sdr_server::ws::LiveBroadcastEvent::Audio { slot, frame, .. })) => {
-                if slot == 1 && frame.first().copied() == Some(0x01) && frame.get(1).copied() == Some(1) {
+                if slot == 1
+                    && matches!(frame.first().copied(), Some(0x01) | Some(0x03))
+                    && frame.get(1).copied() == Some(1)
+                {
                     saw_audio_slot_1 = true;
                 }
             }
@@ -772,7 +781,7 @@ async fn test_auto_focus_switches_live_audio_and_telemetry_slot_when_secondary_c
     );
     assert!(
         saw_audio_slot_1,
-        "binary 0x01 live audio must auto-switch to active secondary slot 1"
+        "binary 0x01/0x03 live audio must auto-switch to active secondary slot 1"
     );
 
     ingest_task
