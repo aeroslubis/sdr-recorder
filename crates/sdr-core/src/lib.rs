@@ -1,4 +1,4 @@
-//! Core domain models, configuration, DSP, storage, and SQLite persistence for SDR-Recorder NVR.
+//! Core domain models, configuration, DSP, storage, and SQLite persistence for SDR-Recorder.
 
 pub mod config;
 pub mod db;

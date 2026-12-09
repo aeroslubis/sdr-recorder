@@ -60,7 +60,7 @@ function build0x01PcmFrame(slot: number, samples: number[]): Uint8Array {
   return new Uint8Array(buf);
 }
 
-describe('Task 10: 7-Tab SettingsModal & Single-Screen NVR DashboardLayout', () => {
+describe('Task 10: 7-Tab SettingsModal & Single-Screen DashboardLayout', () => {
   beforeEach(() => {
     localStorage.clear();
     sessionStorage.clear();

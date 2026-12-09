@@ -126,14 +126,14 @@ export const SMeterBar: React.FC<SMeterBarProps> = ({
       {/* Readout Header */}
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs font-mono">
         <div className="flex items-center gap-2">
-          <span className="text-nvr-muted text-[11px] font-sans">{metricLabel}</span>
-          <span className="text-nvr-text font-medium">
+          <span className="text-ui-muted text-[11px] font-sans">{metricLabel}</span>
+          <span className="text-ui-text font-medium">
             {clampedMetric.toFixed(1)} dBFS
           </span>
           {clampedRfRssi !== null && (
             <>
-              <span className="text-nvr-muted text-[11px] font-sans ml-1">RF:</span>
-              <span className="text-nvr-muted font-medium">
+              <span className="text-ui-muted text-[11px] font-sans ml-1">RF:</span>
+              <span className="text-ui-muted font-medium">
                 {clampedRfRssi.toFixed(1)} dBFS
               </span>
             </>
@@ -141,8 +141,8 @@ export const SMeterBar: React.FC<SMeterBarProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5">
-          <span className="text-nvr-muted text-[11px] font-sans">SQL:</span>
-          <span className={isBypass ? 'text-nvr-warn font-semibold' : 'text-nvr-muted'}>
+          <span className="text-ui-muted text-[11px] font-sans">SQL:</span>
+          <span className={isBypass ? 'text-ui-warn font-semibold' : 'text-ui-muted'}>
             {isBypass ? 'BYPASS' : `${clampedThreshold.toFixed(1)} dBFS`}
           </span>
         </div>
@@ -152,7 +152,7 @@ export const SMeterBar: React.FC<SMeterBarProps> = ({
       <div
         ref={barRef}
         onPointerDown={handlePointerDown}
-        className={`relative h-6 w-full bg-nvr-surface border border-nvr-border rounded-inputs overflow-hidden ${
+        className={`relative h-6 w-full bg-ui-surface border border-ui-border rounded-inputs overflow-hidden ${
           disabled ? 'cursor-not-allowed opacity-90' : 'cursor-ew-resize group'
         }`}
         title={
@@ -172,7 +172,7 @@ export const SMeterBar: React.FC<SMeterBarProps> = ({
           {Array.from({ length: 11 }).map((_, i) => (
             <div
               key={i}
-              className={`h-full w-px ${i % 2 === 0 ? 'bg-nvr-border' : 'bg-nvr-border/40'}`}
+              className={`h-full w-px ${i % 2 === 0 ? 'bg-ui-border' : 'bg-ui-border/40'}`}
             />
           ))}
         </div>
@@ -183,22 +183,22 @@ export const SMeterBar: React.FC<SMeterBarProps> = ({
           style={{
             width: `${metricPercent}%`,
             background: squelchOpen
-              ? 'linear-gradient(90deg, rgb(var(--nvr-ok-rgb) / 0.35) 0%, rgb(var(--nvr-ok-rgb) / 0.85) 65%, rgb(var(--nvr-ok-rgb)) 100%)'
-              : 'linear-gradient(90deg, rgb(var(--nvr-muted-rgb) / 0.25) 0%, rgb(var(--nvr-muted-rgb) / 0.55) 75%, rgb(var(--nvr-muted-rgb) / 0.8) 100%)',
+              ? 'linear-gradient(90deg, rgb(var(--ui-ok-rgb) / 0.35) 0%, rgb(var(--ui-ok-rgb) / 0.85) 65%, rgb(var(--ui-ok-rgb)) 100%)'
+              : 'linear-gradient(90deg, rgb(var(--ui-muted-rgb) / 0.25) 0%, rgb(var(--ui-muted-rgb) / 0.55) 75%, rgb(var(--ui-muted-rgb) / 0.8) 100%)',
           }}
         />
 
         {/* Squelch Needle Marker */}
         <div
-          className={`absolute top-0 bottom-0 w-1.5 -ml-[3px] bg-nvr-text z-10 pointer-events-none shadow-sm flex items-center justify-center ${
+          className={`absolute top-0 bottom-0 w-1.5 -ml-[3px] bg-ui-text z-10 pointer-events-none shadow-sm flex items-center justify-center ${
             isDragging ? '' : 'transition-[left] duration-75'
           }`}
           style={{ left: `${thresholdPercent}%` }}
         >
-          <div className="w-0.5 h-full bg-nvr-bg" />
+          <div className="w-0.5 h-full bg-ui-bg" />
           {!disabled && (
             <div
-              className={`absolute flex items-center justify-center w-3.5 h-4 rounded-sm bg-nvr-text text-nvr-bg shadow transition-opacity ${
+              className={`absolute flex items-center justify-center w-3.5 h-4 rounded-sm bg-ui-text text-ui-bg shadow transition-opacity ${
                 isDragging ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
               }`}
             >
@@ -209,7 +209,7 @@ export const SMeterBar: React.FC<SMeterBarProps> = ({
       </div>
 
       {/* dBFS Scale markings */}
-      <div className="flex justify-between text-[10px] text-nvr-muted font-mono px-0.5 pointer-events-none">
+      <div className="flex justify-between text-[10px] text-ui-muted font-mono px-0.5 pointer-events-none">
         <span>-100</span>
         <span>-80</span>
         <span>-60</span>

@@ -148,7 +148,7 @@ describe('Night/Light ThemeContext, NovaSDR UiSettingsContext & Dahua LoginView'
     expect(screen.getByTestId('wf-fps').textContent).toBe('20');
   });
 
-  test('Dahua LoginView renders NVR tokens, empty inputs, zero credential hint, and theme toggle', () => {
+  test('Dahua LoginView renders theme tokens, empty inputs, zero credential hint, and theme toggle', () => {
     const { container } = render(
       <ThemeProvider>
         <LoginView onLogin={vi.fn()} />
@@ -156,12 +156,12 @@ describe('Night/Light ThemeContext, NovaSDR UiSettingsContext & Dahua LoginView'
     );
 
     const rootEl = container.firstElementChild as HTMLElement;
-    expect(rootEl.className).toContain('bg-nvr-bg');
+    expect(rootEl.className).toContain('bg-ui-bg');
 
-    const card = container.querySelector('[data-testid="nvr-login-card"]') as HTMLElement;
+    const card = container.querySelector('[data-testid="ui-login-card"]') as HTMLElement;
     expect(card).toBeInTheDocument();
-    expect(card.className).toContain('bg-nvr-surface');
-    expect(card.className).toContain('border-nvr-border');
+    expect(card.className).toContain('bg-ui-surface');
+    expect(card.className).toContain('border-ui-border');
 
     expect(screen.queryByText(/Default credentials/i)).not.toBeInTheDocument();
 
@@ -181,7 +181,7 @@ describe('Night/Light ThemeContext, NovaSDR UiSettingsContext & Dahua LoginView'
     const signInBtn = screen.getByRole('button', { name: /sign in/i });
     expect(signInBtn.textContent).toBe('Sign In');
     expect(signInBtn.textContent).not.toContain('->');
-    expect(signInBtn.className).toContain('bg-nvr-accent');
+    expect(signInBtn.className).toContain('bg-ui-accent');
 
     const themeBtn = screen.getByRole('button', { name: /switch to light mode|night mode|light mode/i });
     fireEvent.click(themeBtn);

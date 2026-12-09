@@ -507,10 +507,10 @@ async fn test_recordings_range_206_416_and_api_404_guard() {
         conn.execute(
             "INSERT INTO transmissions (
                 start_time, end_time, duration_sec, frequency_hz, modulation,
-                peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
+                peak_rssi_dbfs, file_path, file_size_bytes, notes
              ) VALUES (
                 '2026-12-02T10:00:00+00:00', '2026-12-02T10:00:05+00:00', 5.0,
-                118200000, 'AM', -35.2, ?1, 512, 0, 'tower clearance'
+                118200000, 'AM', -35.2, ?1, 512, 'tower clearance'
              )",
             rusqlite::params![wav_path.to_string_lossy().as_ref()],
         )
@@ -580,20 +580,6 @@ async fn test_recordings_range_206_416_and_api_404_guard() {
         .unwrap();
     assert!(disp.contains("attachment"));
     assert_eq!(bytes, wav_bytes);
-
-    // Toggle star
-    let (status, _, bytes) = h
-        .request(
-            Method::POST,
-            &format!("/api/recordings/{rec_id}/star"),
-            Some(&token),
-            None,
-            &[],
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    let star_json: Value = serde_json::from_slice(&bytes).expect("star json");
-    assert_eq!(star_json["is_starred"], 1);
 
     // Update notes
     let (status, _, bytes) = h
@@ -981,10 +967,10 @@ async fn test_non_utc_timezone_day_boundaries_and_multi_chunk_streaming() {
         conn.execute(
             "INSERT INTO transmissions (
                 start_time, end_time, duration_sec, frequency_hz, modulation,
-                peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
+                peak_rssi_dbfs, file_path, file_size_bytes, notes
              ) VALUES (
                 '2026-12-01T16:30:00+00:00', '2026-12-01T16:30:10+00:00', 10.0,
-                118200000, 'AM', -36.0, ?1, 150000, 0, 'jst dec2'
+                118200000, 'AM', -36.0, ?1, 150000, 'jst dec2'
              )",
             rusqlite::params![big_wav.to_string_lossy().as_ref()],
         )
@@ -995,10 +981,10 @@ async fn test_non_utc_timezone_day_boundaries_and_multi_chunk_streaming() {
         conn.execute(
             "INSERT INTO transmissions (
                 start_time, end_time, duration_sec, frequency_hz, modulation,
-                peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
+                peak_rssi_dbfs, file_path, file_size_bytes, notes
              ) VALUES (
                 '2026-12-01T14:30:00+00:00', '2026-12-01T14:30:05+00:00', 5.0,
-                118200000, 'AM', -40.0, ?1, 150000, 0, 'jst dec1'
+                118200000, 'AM', -40.0, ?1, 150000, 'jst dec1'
              )",
             rusqlite::params![big_wav.to_string_lossy().as_ref()],
         )

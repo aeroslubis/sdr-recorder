@@ -1,4 +1,4 @@
-//! NVR recordings archive, 24h timeline, audio Range streaming, star & notes endpoints.
+//! Recordings archive, 24h timeline, audio Range streaming, and notes endpoints.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -30,7 +30,6 @@ pub fn router() -> Router<AppState> {
         .route("/timeline", get(get_timeline))
         .route("/active-dates", get(get_active_dates))
         .route("/:id/audio", get(get_recording_audio))
-        .route("/:id/star", post(toggle_star))
         .route("/:id/notes", post(update_notes))
         .route("/:id", delete(delete_recording))
 }
@@ -50,7 +49,6 @@ struct ListRecordingsQuery {
     date: Option<String>,
     frequency: Option<u64>,
     frequency_hz: Option<u64>,
-    starred: Option<bool>,
     q: Option<String>,
     limit: Option<usize>,
     offset: Option<usize>,
@@ -77,7 +75,6 @@ struct TimelineItem {
     peak_rssi: f64,
     frequency_hz: u64,
     modulation: String,
-    is_starred: i32,
 }
 
 async fn get_timeline(
@@ -116,7 +113,7 @@ async fn get_timeline(
         .ok_or_else(|| ApiError::Internal(anyhow::anyhow!("failed to resolve local midnight")))?;
 
     let mut stmt = conn.prepare(
-        "SELECT id, start_time, duration_sec, frequency_hz, modulation, peak_rssi_dbfs, is_starred
+        "SELECT id, start_time, duration_sec, frequency_hz, modulation, peak_rssi_dbfs
          FROM transmissions
          WHERE substr(start_time, 1, 10) IN (?1, ?2, ?3)
          ORDER BY start_time ASC",
@@ -131,7 +128,6 @@ async fn get_timeline(
         let freq_i64: i64 = row.get(3)?;
         let modulation: String = row.get(4)?;
         let peak_rssi_dbfs: f64 = row.get(5)?;
-        let is_starred: i32 = row.get(6)?;
 
         let Some(dt_utc) = parse_db_datetime_utc(&start_raw) else {
             continue;
@@ -152,7 +148,6 @@ async fn get_timeline(
             peak_rssi: peak_rssi_dbfs,
             frequency_hz: u64::try_from(freq_i64).unwrap_or(0),
             modulation,
-            is_starred,
         });
     }
 
@@ -248,11 +243,6 @@ async fn list_recordings(
         conditions.push("frequency_hz = ?".to_string());
         sql_params.push(freq_i64.into());
     }
-    if let Some(starred) = query.starred {
-        conditions.push("is_starred = ?".to_string());
-        sql_params.push(if starred { 1i64 } else { 0i64 }.into());
-    }
-
     let where_sql = if conditions.is_empty() {
         String::new()
     } else {
@@ -260,7 +250,7 @@ async fn list_recordings(
     };
     let sql = format!(
         "SELECT id, start_time, end_time, duration_sec, frequency_hz, modulation,
-                peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes, created_at
+                peak_rssi_dbfs, file_path, file_size_bytes, notes, created_at
          FROM transmissions
          {where_sql}
          ORDER BY start_time DESC, id DESC"
@@ -278,7 +268,7 @@ async fn list_recordings(
         let modulation: Modulation = row.get(5)?;
         let file_path: String = row.get(7)?;
         let file_size_i64: i64 = row.get(8)?;
-        let notes: Option<String> = row.get(10)?;
+        let notes: Option<String> = row.get(9)?;
 
         let (start_time, start_local_date) = match parse_db_datetime_utc(&start_raw) {
             Some(dt) => {
@@ -327,9 +317,8 @@ async fn list_recordings(
             peak_rssi_dbfs: row.get(6)?,
             file_path,
             file_size_bytes: u64::try_from(file_size_i64).unwrap_or(0),
-            is_starred: row.get(9)?,
             notes,
-            created_at: row.get(11)?,
+            created_at: row.get(10)?,
         });
     }
 
@@ -441,33 +430,6 @@ async fn get_recording_audio(
         HeaderValue::from_static("*"),
     );
     Ok(resp)
-}
-
-async fn toggle_star(
-    _user: AuthenticatedUser,
-    State(state): State<AppState>,
-    AxumPath(id): AxumPath<i64>,
-) -> Result<Json<Value>, ApiError> {
-    let conn = state.open_db()?;
-    let current: Option<i32> = conn
-        .query_row(
-            "SELECT is_starred FROM transmissions WHERE id = ?1",
-            params![id],
-            |row| row.get(0),
-        )
-        .optional()?;
-
-    let current = current.ok_or_else(|| ApiError::not_found("Recording not found"))?;
-    let new_starred = if current == 1 { 0 } else { 1 };
-    conn.execute(
-        "UPDATE transmissions SET is_starred = ?1 WHERE id = ?2",
-        params![new_starred, id],
-    )?;
-
-    Ok(Json(json!({
-        "id": id,
-        "is_starred": new_starred,
-    })))
 }
 
 async fn update_notes(

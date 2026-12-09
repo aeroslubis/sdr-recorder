@@ -1,11 +1,11 @@
-# SDR-Recorder NVR — System Design Specification
+# SDR-Recorder — System Design Specification
 
 ## 1. Overview & Objectives
 
-**SDR-Recorder** is a radio communications archiving and monitoring platform modeled after **CCTV Network Video Recorders (NVR)**. Rather than continuously capturing gigabytes of static noise, SDR-Recorder selectively records and indexes voice transmissions based on real-time signal squelch evaluation from an **RTL-SDR** software-defined radio receiver.
+**SDR-Recorder** is a radio communications archiving and monitoring platform modeled after **CCTV Network Video Recorders**. Rather than continuously capturing gigabytes of static noise, SDR-Recorder selectively records and indexes voice transmissions based on real-time signal squelch evaluation from an **RTL-SDR** software-defined radio receiver.
 
 ### Core Capabilities:
-* **NVR CCTV-Style Recording:** Automatically detects voice transmissions using a squelch threshold, capturing only active speech and discarding dead air / static noise.
+* **CCTV-Style Recording:** Automatically detects voice transmissions using a squelch threshold, capturing only active speech and discarding dead air / static noise.
 * **Pre-roll & Hang Time Buffering:** An in-memory 500ms audio ring buffer guarantees the first syllable of a radio call (e.g., flight callsigns) is never cut off, while an 800ms hang time prevents fragmented files during natural speech pauses.
 * **Single Tuned Channel Architecture:** Focused monitoring of Airband (AM), VHF (NFM/AM), and UHF (NFM) frequencies with low CPU utilization and high audio fidelity.
 * **24-Hour Zoomable Timeline Scrubber:** Interactive HTML5 Canvas scrubber providing 24h, 6h, 1h, and 15m zoom levels with Phosphor Green blocks indicating active transmissions.
@@ -123,9 +123,9 @@ All UI text, labels, dialogs, and messages are in **English**.
 * Pill button: `Sign In ->` in Phosphor Green.
 * Subtitle hint: `Default credentials: admin / 12345`.
 
-#### B. Main NVR Dashboard (`/`)
+#### B. Main Dashboard (`/`)
 * **Top Bar (Header):**
-  * Brand: `[●] SDR-NVR` with subtle green pulse.
+  * Brand: `[●] SDR-Recorder` with subtle green pulse.
   * Active Frequency & Mode Badge: `118.200.000 Hz · AM`.
   * Hardware Status Pill: `● RTL-SDR ONLINE` (or `● SIMULATOR MODE` in amber).
   * Storage Quota Indicator: `DISK: 14.8 GB / 100 GB (15%)` with slim progress bar.
@@ -142,7 +142,7 @@ All UI text, labels, dialogs, and messages are in **English**.
   * RF Gain and PPM Offset quick dials.
   * Quick Presets list with category badges (Airband, Marine, Ham) and 1-click tuning.
 
-* **Center Panel — Live Monitor & 24h NVR Timeline (Flex: 1):**
+* **Center Panel — Live Monitor & 24h Timeline (Flex: 1):**
   * **Live Audio Header:**
     * `▶ Unmute Live Audio` toggle, Volume slider, and `Voice DSP Filter (300Hz-3kHz)` toggle.
     * Squelch state badge: `MUTED / QUIET` vs `ACTIVE / RECORDING`.
@@ -151,14 +151,14 @@ All UI text, labels, dialogs, and messages are in **English**.
     * Canvas ruler rendering 00:00 to 24:00 with hour ticks and minute intervals.
     * Recorded transmissions displayed as crisp **Phosphor Green (`#3ecf8e`)** blocks with peak intensity variations.
     * Draggable playhead needle with real-time timestamp tooltip.
-  * **NVR Playback Controls Bar:**
+  * **Playback Controls Bar:**
     * `⏮ Prev Call`, `▶ Play / Pause`, `⏭ Next Call`.
     * Playback speed selector (`1.0x`, `1.25x`, `1.5x`, `2.0x`).
     * `⭳ Export Audio Clip` for downloading the selected transmission or highlighted time range.
 
 * **Right Panel — Call Log & Historical Search (Width: 340px):**
   * **Date Picker Popover:** Calendar view highlighting past days containing recordings with green indicator dots (`●`), plus quick shortcuts (`Yesterday`, `Last 7 Days`).
-  * **Search & Filters:** Filter by frequency, duration (>5s), starred items (`★`), or keyword notes.
+  * **Search & Filters:** Filter by frequency, duration (>5s), or keyword notes.
   * **Transmission Cards List:** Chronological card list showing Start Time, Duration, Frequency, Mode, Peak RSSI, Star button, Quick Play button, and Download button.
 
 ---
@@ -212,13 +212,11 @@ CREATE TABLE IF NOT EXISTS transmissions (
     peak_rssi_dbfs REAL NOT NULL,
     file_path TEXT NOT NULL,
     file_size_bytes INTEGER NOT NULL,
-    is_starred INTEGER DEFAULT 0,
     notes TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_transmissions_start ON transmissions(start_time);
 CREATE INDEX IF NOT EXISTS idx_transmissions_freq ON transmissions(frequency_hz);
-CREATE INDEX IF NOT EXISTS idx_transmissions_starred ON transmissions(is_starred);
 
 CREATE TABLE IF NOT EXISTS system_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -246,12 +244,11 @@ CREATE TABLE IF NOT EXISTS system_settings (
 * `POST /api/radio/presets`: `{ name, frequency_hz, modulation, squelch_threshold, category }`.
 * `DELETE /api/radio/presets/{id}`: Deletes a preset.
 
-### 7.3 NVR Playback & Archive
+### 7.3 Playback & Archive
 * `GET /api/recordings/timeline?date=YYYY-MM-DD`: Returns array of transmission intervals `[{ id, start_ms, end_ms, peak_rssi, duration_sec }]` for instant 24h canvas scrubber rendering.
 * `GET /api/recordings/active-dates?month=YYYY-MM`: Returns array of dates `['2026-10-07', '2026-10-08', ...]` containing recordings (for calendar indicator dots).
-* `GET /api/recordings`: Filtered paginated calls `?date=YYYY-MM-DD&frequency=&starred=&limit=50&offset=0`.
+* `GET /api/recordings`: Filtered paginated calls `?date=YYYY-MM-DD&frequency=&limit=50&offset=0`.
 * `GET /api/recordings/{id}/audio`: Serves audio file with `Accept-Ranges: bytes` support.
-* `POST /api/recordings/{id}/star`: Toggles `is_starred` (protects from auto-retention purge).
 * `POST /api/recordings/{id}/notes`: Updates call note/tag.
 * `DELETE /api/recordings/{id}`: Manually deletes a transmission and its audio file.
 
@@ -265,13 +262,12 @@ CREATE TABLE IF NOT EXISTS system_settings (
 
 ---
 
-## 8. NVR Storage Retention Engine
+## 8. Storage Retention Engine
 
 A background asyncio task runs hourly to enforce storage quotas:
 1. Calculates storage disk utilization percentage.
-2. Identifies unstarred recordings older than `retention_days` and deletes their audio files and database records.
-3. If disk usage still exceeds `max_disk_usage_percent` (e.g. 90%), continuously deletes the oldest unstarred transmissions in FIFO order until disk usage drops below 80%.
-4. Starred transmissions (`is_starred = 1`) are strictly protected from automatic deletion.
+2. Identifies recordings older than `retention_days` and deletes their audio files and database records.
+3. If disk usage still exceeds `max_disk_usage_percent` (e.g. 90%), continuously deletes the oldest transmissions in FIFO order until disk usage drops below 80%.
 
 ---
 
@@ -293,7 +289,7 @@ To ensure effortless development, automated test execution, and CI/CD without ha
    * Squelch RMS calculator and dBFS conversion accuracy.
    * Pre-roll circular ring buffer push/flush edge cases (underflow/overflow).
    * Password hashing (bcrypt) and default admin credential authentication.
-   * Auto-retention FIFO cleanup and starred call preservation logic.
+   * Auto-retention FIFO cleanup logic.
 2. **Integration Tests:**
    * API endpoints: login, radio tuning, preset management, timeline queries.
    * Range-header audio playback endpoint validation.

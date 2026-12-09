@@ -17,18 +17,18 @@ export default {
   theme: {
     extend: {
       colors: {
-        // Dahua / Hikvision NVR dual-theme tokens
-        nvr: {
-          bg: withOpacity('--nvr-bg-rgb'),
-          surface: withOpacity('--nvr-surface-rgb'),
-          elevated: withOpacity('--nvr-elevated-rgb'),
-          border: withOpacity('--nvr-border-rgb'),
-          text: withOpacity('--nvr-text-rgb'),
-          muted: withOpacity('--nvr-muted-rgb'),
-          accent: withOpacity('--nvr-accent-rgb'),
-          rec: withOpacity('--nvr-rec-rgb'),
-          ok: withOpacity('--nvr-ok-rgb'),
-          warn: withOpacity('--nvr-warn-rgb'),
+        // Dahua / Hikvision dual-theme tokens
+        ui: {
+          bg: withOpacity('--ui-bg-rgb'),
+          surface: withOpacity('--ui-surface-rgb'),
+          elevated: withOpacity('--ui-elevated-rgb'),
+          border: withOpacity('--ui-border-rgb'),
+          text: withOpacity('--ui-text-rgb'),
+          muted: withOpacity('--ui-muted-rgb'),
+          accent: withOpacity('--ui-accent-rgb'),
+          rec: withOpacity('--ui-rec-rgb'),
+          ok: withOpacity('--ui-ok-rgb'),
+          warn: withOpacity('--ui-warn-rgb'),
         },
       },
       fontFamily: {

@@ -243,28 +243,28 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
   return (
     <form
       onSubmit={handleSubmit}
-      className="bg-nvr-surface border border-nvr-accent/40 rounded-cards p-4 space-y-3"
+      className="bg-ui-surface border border-ui-accent/40 rounded-cards p-4 space-y-3"
     >
       <div className="flex items-center justify-between">
-        <div className="text-xs font-semibold text-nvr-text">{title}</div>
-        <span className="text-[10px] font-mono text-nvr-muted">
+        <div className="text-xs font-semibold text-ui-text">{title}</div>
+        <span className="text-[10px] font-mono text-ui-muted">
           Max span: {(Math.floor(0.85 * sampleRate) / 1e6).toFixed(3)} MHz
         </span>
       </div>
 
       {displayedError && (
         <div
-          className="flex items-center gap-2 p-2.5 rounded-inputs bg-nvr-rec/10 border border-nvr-rec/40 text-nvr-rec text-xs font-mono"
+          className="flex items-center gap-2 p-2.5 rounded-inputs bg-ui-rec/10 border border-ui-rec/40 text-ui-rec text-xs font-mono"
           role="alert"
         >
-          <AlertCircle className="w-4 h-4 flex-shrink-0 text-nvr-rec" />
+          <AlertCircle className="w-4 h-4 flex-shrink-0 text-ui-rec" />
           <span>{displayedError}</span>
         </div>
       )}
 
       <div className="grid grid-cols-2 gap-3">
         <div>
-          <label htmlFor="preset-name-input" className="block text-[11px] text-nvr-muted mb-1">
+          <label htmlFor="preset-name-input" className="block text-[11px] text-ui-muted mb-1">
             Channel Name
           </label>
           <input
@@ -274,11 +274,11 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="e.g. Tower 1"
-            className="w-full bg-nvr-bg border border-nvr-border focus:border-nvr-accent rounded-inputs px-2.5 py-1.5 text-xs text-nvr-text outline-none"
+            className="w-full bg-ui-bg border border-ui-border focus:border-ui-accent rounded-inputs px-2.5 py-1.5 text-xs text-ui-text outline-none"
           />
         </div>
         <div>
-          <label htmlFor="preset-category-select" className="block text-[11px] text-nvr-muted mb-1">
+          <label htmlFor="preset-category-select" className="block text-[11px] text-ui-muted mb-1">
             Category
           </label>
           <select
@@ -286,7 +286,7 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
             aria-label="Category"
             value={category}
             onChange={(e) => setCategory(e.target.value)}
-            className="w-full bg-nvr-bg border border-nvr-border focus:border-nvr-accent rounded-inputs px-2.5 py-1.5 text-xs text-nvr-text outline-none"
+            className="w-full bg-ui-bg border border-ui-border focus:border-ui-accent rounded-inputs px-2.5 py-1.5 text-xs text-ui-text outline-none"
           >
             {CATEGORY_OPTIONS.map((cat) => (
               <option key={cat} value={cat}>
@@ -300,16 +300,16 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
       {/* Sub-frequencies 1..3 */}
       <div className="space-y-2">
         <div className="flex items-center justify-between">
-          <span className="text-[11px] font-medium text-nvr-muted">
+          <span className="text-[11px] font-medium text-ui-muted">
             Sub-Channels ({subFreqs.length}/3)
           </span>
           <button
             type="button"
             onClick={handleAddSubFreq}
             disabled={subFreqs.length >= 3}
-            className="flex items-center gap-1 px-2 py-1 rounded-buttons bg-nvr-elevated border border-nvr-border hover:border-nvr-accent text-[11px] text-nvr-text disabled:opacity-40 cursor-pointer"
+            className="flex items-center gap-1 px-2 py-1 rounded-buttons bg-ui-elevated border border-ui-border hover:border-ui-accent text-[11px] text-ui-text disabled:opacity-40 cursor-pointer"
           >
-            <Plus className="w-3 h-3 text-nvr-accent" />
+            <Plus className="w-3 h-3 text-ui-accent" />
             <span>Add Frequency</span>
           </button>
         </div>
@@ -317,10 +317,10 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
         {subFreqs.map((item, idx) => (
           <div
             key={idx}
-            className="grid grid-cols-12 gap-2 items-end bg-nvr-bg border border-nvr-border rounded-inputs p-2"
+            className="grid grid-cols-12 gap-2 items-end bg-ui-bg border border-ui-border rounded-inputs p-2"
           >
             <div className="col-span-3">
-              <label className="block text-[10px] text-nvr-muted mb-1">
+              <label className="block text-[10px] text-ui-muted mb-1">
                 CH{idx + 1} Label
               </label>
               <input
@@ -329,12 +329,12 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
                 value={item.name}
                 onChange={(e) => updateSubFreq(idx, { name: e.target.value })}
                 placeholder={`CH${idx + 1}`}
-                className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-2 py-1 text-xs text-nvr-text outline-none"
+                className="w-full bg-ui-surface border border-ui-border focus:border-ui-accent rounded-inputs px-2 py-1 text-xs text-ui-text outline-none"
               />
             </div>
 
             <div className="col-span-4">
-              <label className="block text-[10px] text-nvr-muted mb-1">
+              <label className="block text-[10px] text-ui-muted mb-1">
                 Frequency (MHz)
               </label>
               <input
@@ -344,17 +344,17 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
                 aria-label={`Sub-channel frequency ${idx + 1}`}
                 value={item.frequencyMHz}
                 onChange={(e) => updateSubFreq(idx, { frequencyMHz: e.target.value })}
-                className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-2 py-1 text-xs text-nvr-text font-mono outline-none"
+                className="w-full bg-ui-surface border border-ui-border focus:border-ui-accent rounded-inputs px-2 py-1 text-xs text-ui-text font-mono outline-none"
               />
             </div>
 
             <div className="col-span-2">
-              <label className="block text-[10px] text-nvr-muted mb-1">Mode</label>
+              <label className="block text-[10px] text-ui-muted mb-1">Mode</label>
               <select
                 aria-label={`Sub-channel modulation ${idx + 1}`}
                 value={item.modulation}
                 onChange={(e) => updateSubFreq(idx, { modulation: e.target.value })}
-                className="w-full bg-nvr-surface border border-nvr-border rounded-inputs px-1.5 py-1 text-xs text-nvr-text font-mono outline-none"
+                className="w-full bg-ui-surface border border-ui-border rounded-inputs px-1.5 py-1 text-xs text-ui-text font-mono outline-none"
               >
                 {MODULATION_OPTIONS.map((m) => (
                   <option key={m} value={m}>
@@ -365,7 +365,7 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
             </div>
 
             <div className="col-span-2">
-              <label className="block text-[10px] text-nvr-muted mb-1">SQL (dBFS)</label>
+              <label className="block text-[10px] text-ui-muted mb-1">SQL (dBFS)</label>
               <input
                 type="number"
                 step="1"
@@ -382,7 +382,7 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
                     });
                   }
                 }}
-                className="w-full bg-nvr-surface border border-nvr-border rounded-inputs px-1.5 py-1 text-xs text-nvr-text font-mono outline-none"
+                className="w-full bg-ui-surface border border-ui-border rounded-inputs px-1.5 py-1 text-xs text-ui-text font-mono outline-none"
               />
             </div>
 
@@ -392,7 +392,7 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
                 disabled={subFreqs.length <= 1}
                 onClick={() => handleRemoveSubFreq(idx)}
                 aria-label={`Remove sub-channel ${idx + 1}`}
-                className="p-1 text-nvr-muted hover:text-nvr-rec disabled:opacity-30 cursor-pointer"
+                className="p-1 text-ui-muted hover:text-ui-rec disabled:opacity-30 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -405,14 +405,14 @@ const ChannelEditorForm: React.FC<ChannelEditorFormProps> = ({
         <button
           type="button"
           onClick={onCancel}
-          className="px-3 py-1.5 text-xs text-nvr-muted hover:text-nvr-text cursor-pointer"
+          className="px-3 py-1.5 text-xs text-ui-muted hover:text-ui-text cursor-pointer"
         >
           Cancel
         </button>
         <button
           type="submit"
           disabled={Boolean(validationError) || isSubmitting}
-          className="px-3.5 py-1.5 text-xs bg-nvr-accent text-white font-medium rounded-buttons hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity cursor-pointer"
+          className="px-3.5 py-1.5 text-xs bg-ui-accent text-white font-medium rounded-buttons hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity cursor-pointer"
         >
           {isSubmitting ? 'Saving...' : submitLabel}
         </button>
@@ -857,27 +857,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-nvr-bg/80 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ui-bg/80 backdrop-blur-sm p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-dialog-title"
     >
       <div
         data-testid="settings-modal-panel"
-        className={`w-[820px] max-w-[95vw] h-[620px] max-h-[90vh] bg-nvr-surface border border-nvr-border rounded-cards overflow-hidden shadow-sm flex flex-col ${className}`}
+        className={`w-[820px] max-w-[95vw] h-[620px] max-h-[90vh] bg-ui-surface border border-ui-border rounded-cards overflow-hidden shadow-sm flex flex-col ${className}`}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-nvr-border bg-nvr-elevated shrink-0">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-ui-border bg-ui-elevated shrink-0">
           <div className="flex items-center gap-2.5">
-            <Sliders className="w-5 h-5 text-nvr-accent" />
-            <h2 id="settings-dialog-title" className="text-base font-medium text-nvr-text">
+            <Sliders className="w-5 h-5 text-ui-accent" />
+            <h2 id="settings-dialog-title" className="text-base font-medium text-ui-text">
               Settings &amp; Configuration
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-inputs text-nvr-muted hover:text-nvr-text hover:bg-nvr-surface transition-colors cursor-pointer"
+            className="p-1 rounded-inputs text-ui-muted hover:text-ui-text hover:bg-ui-surface transition-colors cursor-pointer"
             aria-label="Close settings"
           >
             <X className="w-5 h-5" />
@@ -885,9 +885,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Main Body: Left Vertical Tabs + Fixed-Frame Right Content */}
-        <div className="flex flex-1 min-h-0 overflow-hidden bg-nvr-bg">
+        <div className="flex flex-1 min-h-0 overflow-hidden bg-ui-bg">
           <div
-            className="w-48 shrink-0 border-r border-nvr-border bg-nvr-surface p-3 flex flex-col gap-1 overflow-y-auto"
+            className="w-48 shrink-0 border-r border-ui-border bg-ui-surface p-3 flex flex-col gap-1 overflow-y-auto"
             role="tablist"
             aria-orientation="vertical"
           >
@@ -900,8 +900,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onClick={() => setActiveTab(tab.id)}
                 className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-inputs text-xs font-medium text-left transition-colors cursor-pointer ${
                   activeTab === tab.id
-                    ? 'bg-nvr-accent/15 text-nvr-accent border border-nvr-accent/40'
-                    : 'border border-transparent text-nvr-muted hover:text-nvr-text hover:bg-nvr-elevated'
+                    ? 'bg-ui-accent/15 text-ui-accent border border-ui-accent/40'
+                    : 'border border-transparent text-ui-muted hover:text-ui-text hover:bg-ui-elevated'
                 }`}
               >
                 {tab.icon}
@@ -917,13 +917,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <form onSubmit={handleSaveDongleSubmit} className="space-y-5">
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <label htmlFor="dongle-device-select" className="text-xs font-medium text-nvr-text">
+                    <label htmlFor="dongle-device-select" className="text-xs font-medium text-ui-text">
                       Detected RTL-SDR Device
                     </label>
                     <button
                       type="button"
                       onClick={refreshDevices}
-                      className="text-[11px] text-nvr-accent hover:underline cursor-pointer flex items-center gap-1 font-mono"
+                      className="text-[11px] text-ui-accent hover:underline cursor-pointer flex items-center gap-1 font-mono"
                     >
                       <span>Rescan Devices</span>
                     </button>
@@ -934,7 +934,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onChange={(e) =>
                       setDongleConfig({ ...dongleConfig, device_index: parseInt(e.target.value, 10) })
                     }
-                    className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text outline-none"
+                    className="w-full bg-ui-surface border border-ui-border focus:border-ui-accent rounded-inputs px-3 py-2 text-xs text-ui-text outline-none"
                   >
                     {devices.map((d) => (
                       <option key={d.index} value={d.index}>
@@ -942,18 +942,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </option>
                     ))}
                   </select>
-                  <p className="text-[11px] text-nvr-muted mt-1 font-mono">
+                  <p className="text-[11px] text-ui-muted mt-1 font-mono">
                     Real-time RTL-SDR USB enumeration (device index).
                   </p>
                 </div>
 
                 <div>
                   <div className="flex items-center justify-between mb-1.5 gap-3">
-                    <label htmlFor="ppm-input" className="text-xs font-medium text-nvr-text">
+                    <label htmlFor="ppm-input" className="text-xs font-medium text-ui-text">
                       Frequency Calibration (PPM Correction)
                     </label>
                     <div className="flex items-center gap-1.5">
-                      <label htmlFor="ppm-offset-input" className="text-[11px] font-mono text-nvr-muted">
+                      <label htmlFor="ppm-offset-input" className="text-[11px] font-mono text-ui-muted">
                         PPM Offset
                       </label>
                       <input
@@ -978,7 +978,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             });
                           }
                         }}
-                        className="w-16 bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-2 py-1 text-xs font-mono text-right text-nvr-accent outline-none"
+                        className="w-16 bg-ui-surface border border-ui-border focus:border-ui-accent rounded-inputs px-2 py-1 text-xs font-mono text-right text-ui-accent outline-none"
                       />
                     </div>
                   </div>
@@ -992,31 +992,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onChange={(e) =>
                       setDongleConfig({ ...dongleConfig, ppm_offset: parseInt(e.target.value, 10) })
                     }
-                    className="w-full accent-nvr-accent cursor-pointer"
+                    className="w-full accent-ui-accent cursor-pointer"
                   />
                 </div>
 
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-xs font-medium text-nvr-text">RF Gain Control &amp; Level</span>
+                    <span className="text-xs font-medium text-ui-text">RF Gain Control &amp; Level</span>
                     <div className="flex items-center gap-3">
-                      <label className="flex items-center gap-1.5 text-xs text-nvr-muted cursor-pointer">
+                      <label className="flex items-center gap-1.5 text-xs text-ui-muted cursor-pointer">
                         <input
                           type="radio"
                           name="gain_mode"
                           checked={dongleConfig.gain_mode === 'manual'}
                           onChange={() => setDongleConfig({ ...dongleConfig, gain_mode: 'manual' })}
-                          className="accent-nvr-accent"
+                          className="accent-ui-accent"
                         />
                         <span>Manual</span>
                       </label>
-                      <label className="flex items-center gap-1.5 text-xs text-nvr-muted cursor-pointer">
+                      <label className="flex items-center gap-1.5 text-xs text-ui-muted cursor-pointer">
                         <input
                           type="radio"
                           name="gain_mode"
                           checked={dongleConfig.gain_mode === 'auto'}
                           onChange={() => setDongleConfig({ ...dongleConfig, gain_mode: 'auto' })}
-                          className="accent-nvr-accent"
+                          className="accent-ui-accent"
                         />
                         <span>Auto AGC</span>
                       </label>
@@ -1040,14 +1040,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           const idx = parseInt(e.target.value, 10);
                           setDongleConfig({ ...dongleConfig, rf_gain: R820T_GAIN_STEPS[idx] });
                         }}
-                        className="flex-1 accent-nvr-accent cursor-pointer"
+                        className="flex-1 accent-ui-accent cursor-pointer"
                       />
-                      <span className="font-mono text-xs text-nvr-accent w-16 text-right">
+                      <span className="font-mono text-xs text-ui-accent w-16 text-right">
                         {(dongleConfig.rf_gain ?? 38.6).toFixed(1)} dB
                       </span>
                     </div>
                   ) : (
-                    <div className="p-2 bg-nvr-surface border border-nvr-border rounded-inputs text-xs text-nvr-muted font-mono">
+                    <div className="p-2 bg-ui-surface border border-ui-border rounded-inputs text-xs text-ui-muted font-mono">
                       Hardware Automatic Gain Control (AGC) enabled.
                     </div>
                   )}
@@ -1055,7 +1055,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-medium text-nvr-text mb-1.5">
+                    <label className="block text-xs font-medium text-ui-text mb-1.5">
                       Hardware 4.5V Bias-Tee
                     </label>
                     <button
@@ -1068,8 +1068,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       }
                       className={`w-full py-2 px-3 rounded-inputs border text-xs font-mono transition-colors cursor-pointer ${
                         dongleConfig.bias_tee === 1
-                          ? 'bg-nvr-warn/20 border-nvr-warn text-nvr-warn font-medium'
-                          : 'bg-nvr-surface border-nvr-border text-nvr-muted'
+                          ? 'bg-ui-warn/20 border-ui-warn text-ui-warn font-medium'
+                          : 'bg-ui-surface border-ui-border text-ui-muted'
                       }`}
                     >
                       {dongleConfig.bias_tee === 1 ? 'BIAS-TEE ACTIVE (4.5V)' : 'BIAS-TEE OFF'}
@@ -1077,7 +1077,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
 
                   <div>
-                    <label htmlFor="direct-sampling" className="block text-xs font-medium text-nvr-text mb-1.5">
+                    <label htmlFor="direct-sampling" className="block text-xs font-medium text-ui-text mb-1.5">
                       Direct Sampling Mode
                     </label>
                     <select
@@ -1089,7 +1089,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           direct_sampling: parseInt(e.target.value, 10),
                         })
                       }
-                      className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text outline-none"
+                      className="w-full bg-ui-surface border border-ui-border focus:border-ui-accent rounded-inputs px-3 py-2 text-xs text-ui-text outline-none"
                     >
                       <option value={0}>Disabled (24 - 1766 MHz)</option>
                       <option value={1}>I-branch Enabled (HF 0-24 MHz)</option>
@@ -1100,7 +1100,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div className="grid grid-cols-3 gap-4">
                   <div>
-                    <label htmlFor="dongle-sample-rate" className="block text-xs font-medium text-nvr-text mb-1.5">
+                    <label htmlFor="dongle-sample-rate" className="block text-xs font-medium text-ui-text mb-1.5">
                       Sample Rate
                     </label>
                     <select
@@ -1109,7 +1109,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onChange={(e) =>
                         setDongleConfig({ ...dongleConfig, sample_rate: parseInt(e.target.value, 10) })
                       }
-                      className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text outline-none font-mono"
+                      className="w-full bg-ui-surface border border-ui-border focus:border-ui-accent rounded-inputs px-3 py-2 text-xs text-ui-text outline-none font-mono"
                     >
                       <option value={1024000}>1.024 MS/s</option>
                       <option value={1536000}>1.536 MS/s</option>
@@ -1119,7 +1119,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
 
                   <div>
-                    <label htmlFor="dongle-pre-roll" className="block text-xs font-medium text-nvr-text mb-1.5">
+                    <label htmlFor="dongle-pre-roll" className="block text-xs font-medium text-ui-text mb-1.5">
                       Pre-Roll Ring Buffer
                     </label>
                     <select
@@ -1128,7 +1128,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onChange={(e) =>
                         setDongleConfig({ ...dongleConfig, pre_roll_ms: parseInt(e.target.value, 10) })
                       }
-                      className="w-full bg-nvr-surface border border-nvr-border rounded-inputs px-3 py-2 text-xs text-nvr-text outline-none font-mono"
+                      className="w-full bg-ui-surface border border-ui-border rounded-inputs px-3 py-2 text-xs text-ui-text outline-none font-mono"
                     >
                       <option value={200}>200 ms</option>
                       <option value={500}>500 ms (Recommended)</option>
@@ -1137,7 +1137,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
 
                   <div>
-                    <label htmlFor="dongle-hang-time" className="block text-xs font-medium text-nvr-text mb-1.5">
+                    <label htmlFor="dongle-hang-time" className="block text-xs font-medium text-ui-text mb-1.5">
                       Squelch Hang Time
                     </label>
                     <select
@@ -1146,7 +1146,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onChange={(e) =>
                         setDongleConfig({ ...dongleConfig, hang_time_ms: parseInt(e.target.value, 10) })
                       }
-                      className="w-full bg-nvr-surface border border-nvr-border rounded-inputs px-3 py-2 text-xs text-nvr-text outline-none font-mono"
+                      className="w-full bg-ui-surface border border-ui-border rounded-inputs px-3 py-2 text-xs text-ui-text outline-none font-mono"
                     >
                       <option value={500}>500 ms</option>
                       <option value={800}>800 ms (Standard)</option>
@@ -1158,36 +1158,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {dongleError && (
                   <div
                     role="alert"
-                    className="flex items-center gap-2 p-2.5 rounded-inputs bg-nvr-rec/10 border border-nvr-rec/40 text-nvr-rec text-xs font-mono"
+                    className="flex items-center gap-2 p-2.5 rounded-inputs bg-ui-rec/10 border border-ui-rec/40 text-ui-rec text-xs font-mono"
                   >
                     <AlertCircle className="w-4 h-4 shrink-0" />
                     <span>{dongleError}</span>
                   </div>
                 )}
 
-                <div className="flex items-center justify-between pt-3 border-t border-nvr-border">
+                <div className="flex items-center justify-between pt-3 border-t border-ui-border">
                   <div className="flex items-center gap-2">
                     {onRestartDongle && (
                       <button
                         type="button"
                         disabled={dongleRestarting || dongleSaving}
                         onClick={handleRestartDongleClick}
-                        className="flex items-center gap-1.5 px-3 py-2 bg-nvr-elevated hover:border-nvr-accent text-nvr-text border border-nvr-border rounded-buttons transition-colors text-xs cursor-pointer disabled:opacity-50"
+                        className="flex items-center gap-1.5 px-3 py-2 bg-ui-elevated hover:border-ui-accent text-ui-text border border-ui-border rounded-buttons transition-colors text-xs cursor-pointer disabled:opacity-50"
                       >
                         <RotateCw
-                          className={`w-3.5 h-3.5 ${dongleRestarting ? 'animate-spin text-nvr-accent' : ''}`}
+                          className={`w-3.5 h-3.5 ${dongleRestarting ? 'animate-spin text-ui-accent' : ''}`}
                         />
                         <span>{dongleRestarting ? 'Restarting Device...' : 'Restart Device'}</span>
                       </button>
                     )}
                     {dongleRestartFeedback && (
-                      <span className="text-xs text-nvr-muted font-mono">{dongleRestartFeedback}</span>
+                      <span className="text-xs text-ui-muted font-mono">{dongleRestartFeedback}</span>
                     )}
                   </div>
 
                   <div className="flex items-center gap-2">
                     {dongleSaved && (
-                      <span className="text-xs text-nvr-ok flex items-center gap-1.5 font-mono">
+                      <span className="text-xs text-ui-ok flex items-center gap-1.5 font-mono">
                         <Check className="w-3.5 h-3.5" />
                         <span>Configuration saved and applied.</span>
                       </span>
@@ -1196,7 +1196,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <button
                       type="submit"
                       disabled={dongleSaving || dongleRestarting}
-                      className="flex items-center gap-2 px-4 py-2 bg-nvr-accent text-white font-medium rounded-buttons hover:opacity-90 transition-opacity text-xs cursor-pointer ml-auto"
+                      className="flex items-center gap-2 px-4 py-2 bg-ui-accent text-white font-medium rounded-buttons hover:opacity-90 transition-opacity text-xs cursor-pointer ml-auto"
                     >
                       <Save className="w-4 h-4" />
                       <span>{dongleSaving ? 'Applying...' : 'Apply & Reconfigure Dongle'}</span>
@@ -1211,8 +1211,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
                   <div>
-                    <h3 className="text-sm font-medium text-nvr-text">Radio Channel Presets</h3>
-                    <p className="text-xs text-nvr-muted">
+                    <h3 className="text-sm font-medium text-ui-text">Radio Channel Presets</h3>
+                    <p className="text-xs text-ui-muted">
                       Manage 1–3 simultaneous frequencies per channel within RTL-SDR usable bandwidth.
                     </p>
                   </div>
@@ -1222,9 +1222,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       setEditingPreset(null);
                       setShowAddPreset(!showAddPreset);
                     }}
-                    className="flex items-center gap-1.5 px-3 py-1.5 bg-nvr-surface border border-nvr-border hover:border-nvr-accent text-nvr-text rounded-buttons text-xs transition-colors cursor-pointer"
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-ui-surface border border-ui-border hover:border-ui-accent text-ui-text rounded-buttons text-xs transition-colors cursor-pointer"
                   >
-                    <Plus className="w-3.5 h-3.5 text-nvr-accent" />
+                    <Plus className="w-3.5 h-3.5 text-ui-accent" />
                     <span>Add New Channel</span>
                   </button>
                 </div>
@@ -1279,10 +1279,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   />
                 )}
 
-                {/* High-Density NVR Presets Table */}
-                <div className="border border-nvr-border rounded-inputs overflow-hidden bg-nvr-surface">
+                {/* High-Density Presets Table */}
+                <div className="border border-ui-border rounded-inputs overflow-hidden bg-ui-surface">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-nvr-elevated text-nvr-muted font-mono text-[11px] border-b border-nvr-border">
+                    <thead className="bg-ui-elevated text-ui-muted font-mono text-[11px] border-b border-ui-border">
                       <tr>
                         <th className="py-2 px-3">Name</th>
                         <th className="py-2 px-3">Frequencies (MHz)</th>
@@ -1290,10 +1290,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <th className="py-2 px-3 text-right">Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-nvr-border font-mono">
+                    <tbody className="divide-y divide-ui-border font-mono">
                       {presets.length === 0 ? (
                         <tr>
-                          <td colSpan={4} className="py-4 text-center text-nvr-muted font-sans">
+                          <td colSpan={4} className="py-4 text-center text-ui-muted font-sans">
                             No presets configured.
                           </td>
                         </tr>
@@ -1301,14 +1301,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         presets.map((p) => {
                           const subList = getPresetSubChannels(p);
                           return (
-                            <tr key={String(p.id ?? p.name)} className="hover:bg-nvr-elevated/60">
-                              <td className="py-2 px-3 text-nvr-text font-sans font-medium">{p.name}</td>
-                              <td className="py-2 px-3 text-nvr-text">
+                            <tr key={String(p.id ?? p.name)} className="hover:bg-ui-elevated/60">
+                              <td className="py-2 px-3 text-ui-text font-sans font-medium">{p.name}</td>
+                              <td className="py-2 px-3 text-ui-text">
                                 <div className="flex flex-wrap gap-1">
                                   {subList.map((ch, i) => (
                                     <span
                                       key={i}
-                                      className="px-1.5 py-0.5 rounded bg-nvr-bg border border-nvr-border text-[10px]"
+                                      className="px-1.5 py-0.5 rounded bg-ui-bg border border-ui-border text-[10px]"
                                     >
                                       {formatFreqMHz(ch.frequency_hz)} {ch.modulation}
                                     </span>
@@ -1316,7 +1316,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 </div>
                               </td>
                               <td className="py-2 px-3">
-                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-nvr-bg text-nvr-muted border border-nvr-border font-sans">
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-ui-bg text-ui-muted border border-ui-border font-sans">
                                   {p.category || 'General'}
                                 </span>
                               </td>
@@ -1327,7 +1327,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     setShowAddPreset(false);
                                     setEditingPreset(p);
                                   }}
-                                  className="text-nvr-muted hover:text-nvr-accent p-1 transition-colors cursor-pointer mr-1"
+                                  className="text-ui-muted hover:text-ui-accent p-1 transition-colors cursor-pointer mr-1"
                                   title="Edit Channel"
                                   aria-label={`Edit ${p.name}`}
                                 >
@@ -1337,7 +1337,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => onDeletePreset(p.id)}
-                                    className="text-nvr-muted hover:text-nvr-rec p-1 transition-colors cursor-pointer"
+                                    className="text-ui-muted hover:text-ui-rec p-1 transition-colors cursor-pointer"
                                     title="Delete Channel"
                                     aria-label={`Delete ${p.name}`}
                                   >
@@ -1359,8 +1359,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {activeTab === 'waterfall' && (
               <form onSubmit={handleSaveWaterfallSubmit} className="space-y-4">
                 <div>
-                  <h3 className="text-sm font-medium text-nvr-text">RF Waterfall Engine</h3>
-                  <p className="text-xs text-nvr-muted">
+                  <h3 className="text-sm font-medium text-ui-text">RF Waterfall Engine</h3>
+                  <p className="text-xs text-ui-muted">
                     Configure server-side FFT PSD processing and default colormap scaling.
                   </p>
                 </div>
@@ -1368,7 +1368,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {waterfallError && (
                   <div
                     role="alert"
-                    className="flex items-center gap-2 p-2.5 rounded-inputs bg-nvr-rec/10 border border-nvr-rec/40 text-nvr-rec text-xs font-mono"
+                    className="flex items-center gap-2 p-2.5 rounded-inputs bg-ui-rec/10 border border-ui-rec/40 text-ui-rec text-xs font-mono"
                   >
                     <AlertCircle className="w-4 h-4 shrink-0" />
                     <span>{waterfallError}</span>
@@ -1377,7 +1377,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
-                    <label htmlFor="wf-fft-size" className="block text-xs font-medium text-nvr-text mb-1.5">
+                    <label htmlFor="wf-fft-size" className="block text-xs font-medium text-ui-text mb-1.5">
                       FFT Size
                     </label>
                     <select
@@ -1390,7 +1390,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           waterfall_fft_size: parseInt(e.target.value, 10),
                         })
                       }
-                      className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text font-mono outline-none"
+                      className="w-full bg-ui-surface border border-ui-border focus:border-ui-accent rounded-inputs px-3 py-2 text-xs text-ui-text font-mono outline-none"
                     >
                       <option value={4096}>4096</option>
                       <option value={8192}>8192</option>
@@ -1401,7 +1401,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
 
                   <div>
-                    <label htmlFor="wf-width" className="block text-xs font-medium text-nvr-text mb-1.5">
+                    <label htmlFor="wf-width" className="block text-xs font-medium text-ui-text mb-1.5">
                       Waterfall Width (Bins)
                     </label>
                     <select
@@ -1414,7 +1414,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           waterfall_size: parseInt(e.target.value, 10),
                         })
                       }
-                      className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text font-mono outline-none"
+                      className="w-full bg-ui-surface border border-ui-border focus:border-ui-accent rounded-inputs px-3 py-2 text-xs text-ui-text font-mono outline-none"
                     >
                       <option value={512}>512</option>
                       <option value={1024}>1024 (Default)</option>
@@ -1423,7 +1423,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
 
                   <div>
-                    <label htmlFor="wf-compression" className="block text-xs font-medium text-nvr-text mb-1.5">
+                    <label htmlFor="wf-compression" className="block text-xs font-medium text-ui-text mb-1.5">
                       Compression
                     </label>
                     <select
@@ -1436,7 +1436,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           waterfall_compression: e.target.value as 'zstd' | 'none',
                         })
                       }
-                      className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text font-mono outline-none"
+                      className="w-full bg-ui-surface border border-ui-border focus:border-ui-accent rounded-inputs px-3 py-2 text-xs text-ui-text font-mono outline-none"
                     >
                       <option value="zstd">Zstandard (zstd)</option>
                       <option value="none">Uncompressed (none)</option>
@@ -1446,7 +1446,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label htmlFor="wf-colormap-select" className="block text-xs font-medium text-nvr-text mb-1.5">
+                    <label htmlFor="wf-colormap-select" className="block text-xs font-medium text-ui-text mb-1.5">
                       Default Colormap
                     </label>
                     <select
@@ -1459,7 +1459,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           waterfall_colormap: e.target.value,
                         })
                       }
-                      className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text font-mono outline-none"
+                      className="w-full bg-ui-surface border border-ui-border focus:border-ui-accent rounded-inputs px-3 py-2 text-xs text-ui-text font-mono outline-none"
                     >
                       {WATERFALL_COLORMAPS.map((cmap) => (
                         <option key={cmap} value={cmap}>
@@ -1470,7 +1470,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
 
                   <div>
-                    <label htmlFor="wf-fps-select" className="block text-xs font-medium text-nvr-text mb-1.5">
+                    <label htmlFor="wf-fps-select" className="block text-xs font-medium text-ui-text mb-1.5">
                       Target FPS
                     </label>
                     <select
@@ -1483,7 +1483,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           waterfall_fps: parseInt(e.target.value, 10),
                         })
                       }
-                      className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text font-mono outline-none"
+                      className="w-full bg-ui-surface border border-ui-border focus:border-ui-accent rounded-inputs px-3 py-2 text-xs text-ui-text font-mono outline-none"
                     >
                       <option value={10}>10 FPS</option>
                       <option value={20}>20 FPS (Default)</option>
@@ -1495,10 +1495,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <label htmlFor="wf-brightness" className="text-xs font-medium text-nvr-text">
+                    <label htmlFor="wf-brightness" className="text-xs font-medium text-ui-text">
                       Brightness Offset
                     </label>
-                    <span className="text-xs font-mono text-nvr-accent">
+                    <span className="text-xs font-mono text-ui-accent">
                       {waterfallSettings.waterfall_brightness_offset} dB
                     </span>
                   </div>
@@ -1515,13 +1515,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         waterfall_brightness_offset: parseInt(e.target.value, 10),
                       })
                     }
-                    className="w-full accent-nvr-accent cursor-pointer"
+                    className="w-full accent-ui-accent cursor-pointer"
                   />
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
                   <div>
-                    <label htmlFor="wf-min-db" className="block text-xs font-medium text-nvr-text mb-1.5">
+                    <label htmlFor="wf-min-db" className="block text-xs font-medium text-ui-text mb-1.5">
                       Min dB Floor
                     </label>
                     <input
@@ -1548,12 +1548,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           });
                         }
                       }}
-                      className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text font-mono outline-none"
+                      className="w-full bg-ui-surface border border-ui-border focus:border-ui-accent rounded-inputs px-3 py-2 text-xs text-ui-text font-mono outline-none"
                     />
                   </div>
 
                   <div>
-                    <label htmlFor="wf-max-db" className="block text-xs font-medium text-nvr-text mb-1.5">
+                    <label htmlFor="wf-max-db" className="block text-xs font-medium text-ui-text mb-1.5">
                       Max dB Ceiling
                     </label>
                     <input
@@ -1580,11 +1580,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           });
                         }
                       }}
-                      className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text font-mono outline-none"
+                      className="w-full bg-ui-surface border border-ui-border focus:border-ui-accent rounded-inputs px-3 py-2 text-xs text-ui-text font-mono outline-none"
                     />
                   </div>
 
-                  <label className="flex items-center gap-2 bg-nvr-surface border border-nvr-border rounded-inputs px-3 py-2 cursor-pointer">
+                  <label className="flex items-center gap-2 bg-ui-surface border border-ui-border rounded-inputs px-3 py-2 cursor-pointer">
                     <input
                       type="checkbox"
                       aria-label="Auto Range"
@@ -1595,15 +1595,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           waterfall_auto_range: e.target.checked,
                         })
                       }
-                      className="accent-nvr-accent"
+                      className="accent-ui-accent"
                     />
-                    <span className="text-xs text-nvr-text font-medium">Auto Range</span>
+                    <span className="text-xs text-ui-text font-medium">Auto Range</span>
                   </label>
                 </div>
 
-                <div className="flex items-center justify-between pt-3 border-t border-nvr-border">
+                <div className="flex items-center justify-between pt-3 border-t border-ui-border">
                   {waterfallSaved ? (
-                    <span className="text-xs text-nvr-ok flex items-center gap-1.5 font-mono">
+                    <span className="text-xs text-ui-ok flex items-center gap-1.5 font-mono">
                       <Check className="w-3.5 h-3.5" />
                       <span>Waterfall settings saved.</span>
                     </span>
@@ -1614,7 +1614,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <button
                     type="submit"
                     disabled={waterfallSaving}
-                    className="flex items-center gap-2 px-4 py-2 bg-nvr-accent text-white font-medium rounded-buttons hover:opacity-90 transition-opacity text-xs cursor-pointer"
+                    className="flex items-center gap-2 px-4 py-2 bg-ui-accent text-white font-medium rounded-buttons hover:opacity-90 transition-opacity text-xs cursor-pointer"
                   >
                     <Save className="w-4 h-4" />
                     <span>{waterfallSaving ? 'Saving...' : 'Save Waterfall Settings'}</span>
@@ -1626,25 +1626,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {/* TAB 4: RECORDING SETUP */}
             {activeTab === 'recording' && (
               <form onSubmit={handleSaveRecordingSubmit} className="space-y-5">
-                <div className="bg-nvr-surface border border-nvr-border rounded-cards p-4 space-y-2 font-mono">
+                <div className="bg-ui-surface border border-ui-border rounded-cards p-4 space-y-2 font-mono">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-nvr-text flex items-center gap-1.5 font-sans font-medium">
-                      <Clock className="w-3.5 h-3.5 text-nvr-accent" />
+                    <span className="text-ui-text flex items-center gap-1.5 font-sans font-medium">
+                      <Clock className="w-3.5 h-3.5 text-ui-accent" />
                       <span>Host / Server Time</span>
                     </span>
-                    <span className="text-nvr-accent font-semibold">
+                    <span className="text-ui-accent font-semibold">
                       {serverTimeData?.server_time_formatted || 'Synchronizing...'}{' '}
                       {serverTimeData?.tz_abbreviation || ''}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between text-[11px] text-nvr-muted">
+                  <div className="flex items-center justify-between text-[11px] text-ui-muted">
                     <span>Active Timezone: {serverTimeData?.timezone || 'Auto-detecting'}</span>
                     <span>Offset: {serverTimeData?.utc_offset_str || 'UTC'}</span>
                   </div>
                 </div>
 
                 <div>
-                  <label htmlFor="server-timezone" className="block text-xs font-medium text-nvr-text mb-1.5">
+                  <label htmlFor="server-timezone" className="block text-xs font-medium text-ui-text mb-1.5">
                     Server Timezone
                   </label>
                   <select
@@ -1653,7 +1653,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onChange={(e) =>
                       setRecordingSettings({ ...recordingSettings, server_timezone: e.target.value })
                     }
-                    className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text outline-none font-mono"
+                    className="w-full bg-ui-surface border border-ui-border focus:border-ui-accent rounded-inputs px-3 py-2 text-xs text-ui-text outline-none font-mono"
                   >
                     <option value="auto">
                       auto (Auto-detect host system: {serverTimeData?.timezone || 'Host OS'})
@@ -1673,10 +1673,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <label htmlFor="min-speech-duration" className="text-xs font-medium text-nvr-text">
+                    <label htmlFor="min-speech-duration" className="text-xs font-medium text-ui-text">
                       Minimum Speech Duration
                     </label>
-                    <span className="text-xs font-mono text-nvr-accent font-semibold">
+                    <span className="text-xs font-mono text-ui-accent font-semibold">
                       {recordingSettings.min_speech_duration_ms} ms (
                       {(recordingSettings.min_speech_duration_ms / 1000).toFixed(2)}s)
                     </span>
@@ -1691,8 +1691,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         }
                         className={`px-2.5 py-1 rounded-buttons text-[11px] font-mono transition-colors cursor-pointer border ${
                           recordingSettings.min_speech_duration_ms === ms
-                            ? 'bg-nvr-accent/20 border-nvr-accent text-nvr-accent font-medium'
-                            : 'bg-nvr-surface border-nvr-border text-nvr-muted hover:text-nvr-text'
+                            ? 'bg-ui-accent/20 border-ui-accent text-ui-accent font-medium'
+                            : 'bg-ui-surface border-ui-border text-ui-muted hover:text-ui-text'
                         }`}
                       >
                         {ms}ms {ms === 200 ? '(Recommended)' : ''}
@@ -1712,11 +1712,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         min_speech_duration_ms: parseInt(e.target.value, 10),
                       })
                     }
-                    className="w-full accent-nvr-accent cursor-pointer"
+                    className="w-full accent-ui-accent cursor-pointer"
                   />
                 </div>
 
-                <div className="bg-nvr-surface border border-nvr-border rounded-cards p-3.5 flex items-start gap-3">
+                <div className="bg-ui-surface border border-ui-border rounded-cards p-3.5 flex items-start gap-3">
                   <input
                     id="squelch-tail-suppress"
                     type="checkbox"
@@ -1727,16 +1727,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         enable_squelch_tail_suppression: e.target.checked,
                       })
                     }
-                    className="mt-0.5 accent-nvr-accent cursor-pointer w-4 h-4 rounded"
+                    className="mt-0.5 accent-ui-accent cursor-pointer w-4 h-4 rounded"
                   />
                   <div>
                     <label
                       htmlFor="squelch-tail-suppress"
-                      className="text-xs font-medium text-nvr-text cursor-pointer block"
+                      className="text-xs font-medium text-ui-text cursor-pointer block"
                     >
                       Enable Squelch Tail &amp; Pop Suppression
                     </label>
-                    <p className="text-[11px] text-nvr-muted mt-0.5 font-mono">
+                    <p className="text-[11px] text-ui-muted mt-0.5 font-mono">
                       Filters out sudden squelch hiss bursts and PTT unkey click pops when speech stops.
                     </p>
                   </div>
@@ -1744,10 +1744,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <label htmlFor="rec-pre-roll" className="text-xs font-medium text-nvr-text">
+                    <label htmlFor="rec-pre-roll" className="text-xs font-medium text-ui-text">
                       Pre-Roll Ring Buffer
                     </label>
-                    <span className="text-xs font-mono text-nvr-accent font-semibold">
+                    <span className="text-xs font-mono text-ui-accent font-semibold">
                       {recordingSettings.pre_roll_ms} ms
                     </span>
                   </div>
@@ -1764,16 +1764,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         pre_roll_ms: parseInt(e.target.value, 10),
                       })
                     }
-                    className="w-full accent-nvr-accent cursor-pointer"
+                    className="w-full accent-ui-accent cursor-pointer"
                   />
                 </div>
 
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <label htmlFor="rec-hang-time" className="text-xs font-medium text-nvr-text">
+                    <label htmlFor="rec-hang-time" className="text-xs font-medium text-ui-text">
                       Hang Time (Silence Delay)
                     </label>
-                    <span className="text-xs font-mono text-nvr-accent font-semibold">
+                    <span className="text-xs font-mono text-ui-accent font-semibold">
                       {recordingSettings.hang_time_ms} ms
                     </span>
                   </div>
@@ -1790,12 +1790,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         hang_time_ms: parseInt(e.target.value, 10),
                       })
                     }
-                    className="w-full accent-nvr-accent cursor-pointer"
+                    className="w-full accent-ui-accent cursor-pointer"
                   />
                 </div>
 
                 <div>
-                  <label htmlFor="max-transmission" className="block text-xs font-medium text-nvr-text mb-1.5">
+                  <label htmlFor="max-transmission" className="block text-xs font-medium text-ui-text mb-1.5">
                     Maximum Transmission Duration
                   </label>
                   <select
@@ -1807,7 +1807,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         max_transmission_sec: parseInt(e.target.value, 10),
                       })
                     }
-                    className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text outline-none font-mono"
+                    className="w-full bg-ui-surface border border-ui-border focus:border-ui-accent rounded-inputs px-3 py-2 text-xs text-ui-text outline-none font-mono"
                   >
                     <option value={30}>30 Seconds</option>
                     <option value={60}>1 Minute (60s)</option>
@@ -1821,16 +1821,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {recordingError && (
                   <div
                     role="alert"
-                    className="flex items-center gap-2 p-2.5 rounded-inputs bg-nvr-rec/10 border border-nvr-rec/40 text-nvr-rec text-xs font-mono"
+                    className="flex items-center gap-2 p-2.5 rounded-inputs bg-ui-rec/10 border border-ui-rec/40 text-ui-rec text-xs font-mono"
                   >
                     <AlertCircle className="w-4 h-4 shrink-0" />
                     <span>{recordingError}</span>
                   </div>
                 )}
 
-                <div className="flex items-center justify-between pt-3 border-t border-nvr-border">
+                <div className="flex items-center justify-between pt-3 border-t border-ui-border">
                   {recordingSaved ? (
-                    <span className="text-xs text-nvr-ok flex items-center gap-1.5 font-mono">
+                    <span className="text-xs text-ui-ok flex items-center gap-1.5 font-mono">
                       <Check className="w-3.5 h-3.5" />
                       <span>Recording settings saved and applied to receiver.</span>
                     </span>
@@ -1841,7 +1841,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <button
                     type="submit"
                     disabled={recordingSaving}
-                    className="flex items-center gap-2 px-4 py-2 bg-nvr-accent text-white font-medium rounded-buttons hover:opacity-90 transition-opacity text-xs cursor-pointer ml-auto"
+                    className="flex items-center gap-2 px-4 py-2 bg-ui-accent text-white font-medium rounded-buttons hover:opacity-90 transition-opacity text-xs cursor-pointer ml-auto"
                   >
                     <Save className="w-4 h-4" />
                     <span>{recordingSaving ? 'Saving...' : 'Save Recording Setup'}</span>
@@ -1853,21 +1853,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {/* TAB 5: STORAGE */}
             {activeTab === 'storage' && (
               <form onSubmit={handleSaveStorageSubmit} className="space-y-5">
-                <div className="bg-nvr-surface border border-nvr-border rounded-cards p-4 space-y-2">
+                <div className="bg-ui-surface border border-ui-border rounded-cards p-4 space-y-2">
                   <div className="flex items-center justify-between text-xs font-mono">
-                    <span className="text-nvr-muted">Current Storage Status</span>
-                    <span className="text-nvr-text">
+                    <span className="text-ui-muted">Current Storage Status</span>
+                    <span className="text-ui-text">
                       {diskUsedGB.toFixed(1)} GB / {diskTotalGB.toFixed(1)} GB ({diskPercent}%)
                     </span>
                   </div>
-                  <div className="w-full h-2 bg-nvr-bg rounded-full overflow-hidden border border-nvr-border">
+                  <div className="w-full h-2 bg-ui-bg rounded-full overflow-hidden border border-ui-border">
                     <div
                       className={`h-full rounded-full transition-all duration-300 ${
                         diskPercent > 90
-                          ? 'bg-nvr-rec'
+                          ? 'bg-ui-rec'
                           : diskPercent > 75
-                          ? 'bg-nvr-warn'
-                          : 'bg-nvr-ok'
+                          ? 'bg-ui-warn'
+                          : 'bg-ui-ok'
                       }`}
                       style={{ width: `${diskPercent}%` }}
                     />
@@ -1876,10 +1876,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <label htmlFor="retention-days" className="text-xs font-medium text-nvr-text">
+                    <label htmlFor="retention-days" className="text-xs font-medium text-ui-text">
                       Retention Period (Days)
                     </label>
-                    <span className="text-xs font-mono text-nvr-accent">
+                    <span className="text-xs font-mono text-ui-accent">
                       {storageSettings.retention_days} Days
                     </span>
                   </div>
@@ -1896,16 +1896,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         retention_days: parseInt(e.target.value, 10),
                       })
                     }
-                    className="w-full accent-nvr-accent cursor-pointer"
+                    className="w-full accent-ui-accent cursor-pointer"
                   />
                 </div>
 
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <label htmlFor="quota-percent" className="text-xs font-medium text-nvr-text">
+                    <label htmlFor="quota-percent" className="text-xs font-medium text-ui-text">
                       Maximum Disk Quota (%)
                     </label>
-                    <span className="text-xs font-mono text-nvr-accent">
+                    <span className="text-xs font-mono text-ui-accent">
                       {storageSettings.max_disk_usage_percent}%
                     </span>
                   </div>
@@ -1922,12 +1922,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         max_disk_usage_percent: parseInt(e.target.value, 10),
                       })
                     }
-                    className="w-full accent-nvr-accent cursor-pointer"
+                    className="w-full accent-ui-accent cursor-pointer"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-nvr-text mb-1.5">
+                  <label className="block text-xs font-medium text-ui-text mb-1.5">
                     Audio Recording Format
                   </label>
                   <div className="grid grid-cols-2 gap-2.5 text-xs font-mono">
@@ -1943,35 +1943,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onClick={() => setStorageSettings({ ...storageSettings, audio_format: fmt.id })}
                         className={`py-2 px-3 rounded-inputs border transition-colors cursor-pointer text-left ${
                           storageSettings.audio_format === fmt.id
-                            ? 'bg-nvr-accent/15 text-nvr-accent border-nvr-accent'
-                            : 'bg-nvr-surface text-nvr-text border-nvr-border'
+                            ? 'bg-ui-accent/15 text-ui-accent border-ui-accent'
+                            : 'bg-ui-surface text-ui-text border-ui-border'
                         }`}
                       >
                         <div className="font-semibold">{fmt.title}</div>
-                        <div className="text-[10px] text-nvr-muted">{fmt.desc}</div>
+                        <div className="text-[10px] text-ui-muted">{fmt.desc}</div>
                       </button>
                     ))}
                   </div>
                 </div>
 
-                <div className="p-3 bg-nvr-surface border border-nvr-border rounded-inputs text-xs text-nvr-muted">
-                  <span className="text-nvr-warn font-medium">Starred Transmissions Policy:</span> Calls
-                  marked with a star are permanently protected and will never be removed by the auto-retention purge.
-                </div>
-
                 {storageError && (
                   <div
                     role="alert"
-                    className="flex items-center gap-2 p-2.5 rounded-inputs bg-nvr-rec/10 border border-nvr-rec/40 text-nvr-rec text-xs font-mono"
+                    className="flex items-center gap-2 p-2.5 rounded-inputs bg-ui-rec/10 border border-ui-rec/40 text-ui-rec text-xs font-mono"
                   >
                     <AlertCircle className="w-4 h-4 shrink-0" />
                     <span>{storageError}</span>
                   </div>
                 )}
 
-                <div className="flex items-center justify-between pt-3 border-t border-nvr-border">
+                <div className="flex items-center justify-between pt-3 border-t border-ui-border">
                   {storageSaved ? (
-                    <span className="text-xs text-nvr-ok flex items-center gap-1.5 font-mono">
+                    <span className="text-xs text-ui-ok flex items-center gap-1.5 font-mono">
                       <Check className="w-3.5 h-3.5" />
                       <span>Storage settings saved.</span>
                     </span>
@@ -1982,7 +1977,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <button
                     type="submit"
                     disabled={storageSaving}
-                    className="flex items-center gap-2 px-4 py-2 bg-nvr-accent text-white font-medium rounded-buttons hover:opacity-90 transition-opacity text-xs cursor-pointer ml-auto"
+                    className="flex items-center gap-2 px-4 py-2 bg-ui-accent text-white font-medium rounded-buttons hover:opacity-90 transition-opacity text-xs cursor-pointer ml-auto"
                   >
                     <Save className="w-4 h-4" />
                     <span>{storageSaving ? 'Saving...' : 'Save Storage'}</span>
@@ -1995,7 +1990,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {activeTab === 'password' && (
               <form onSubmit={handlePasswordSubmit} className="space-y-4 max-w-md mx-auto">
                 <div>
-                  <label htmlFor="current-password" className="block text-xs font-medium text-nvr-text mb-1">
+                  <label htmlFor="current-password" className="block text-xs font-medium text-ui-text mb-1">
                     Current Password
                   </label>
                   <input
@@ -2004,12 +1999,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     required
                     value={currentPassword}
                     onChange={(e) => setCurrentPassword(e.target.value)}
-                    className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text outline-none"
+                    className="w-full bg-ui-surface border border-ui-border focus:border-ui-accent rounded-inputs px-3 py-2 text-xs text-ui-text outline-none"
                   />
                 </div>
 
                 <div>
-                  <label htmlFor="new-password" className="block text-xs font-medium text-nvr-text mb-1">
+                  <label htmlFor="new-password" className="block text-xs font-medium text-ui-text mb-1">
                     New Password
                   </label>
                   <input
@@ -2018,12 +2013,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     required
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text outline-none"
+                    className="w-full bg-ui-surface border border-ui-border focus:border-ui-accent rounded-inputs px-3 py-2 text-xs text-ui-text outline-none"
                   />
                 </div>
 
                 <div>
-                  <label htmlFor="confirm-password" className="block text-xs font-medium text-nvr-text mb-1">
+                  <label htmlFor="confirm-password" className="block text-xs font-medium text-ui-text mb-1">
                     Confirm New Password
                   </label>
                   <input
@@ -2032,19 +2027,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     required
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
-                    className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text outline-none"
+                    className="w-full bg-ui-surface border border-ui-border focus:border-ui-accent rounded-inputs px-3 py-2 text-xs text-ui-text outline-none"
                   />
                 </div>
 
                 {passwordStatus.type === 'error' && (
-                  <div className="flex items-center gap-2 p-2.5 bg-nvr-rec/10 border border-nvr-rec/40 rounded-inputs text-xs text-nvr-rec">
+                  <div className="flex items-center gap-2 p-2.5 bg-ui-rec/10 border border-ui-rec/40 rounded-inputs text-xs text-ui-rec">
                     <AlertCircle className="w-4 h-4 flex-shrink-0" />
                     <span>{passwordStatus.message}</span>
                   </div>
                 )}
 
                 {passwordStatus.type === 'success' && (
-                  <div className="flex items-center gap-2 p-2.5 bg-nvr-ok/10 border border-nvr-ok/40 rounded-inputs text-xs text-nvr-ok">
+                  <div className="flex items-center gap-2 p-2.5 bg-ui-ok/10 border border-ui-ok/40 rounded-inputs text-xs text-ui-ok">
                     <Check className="w-4 h-4 flex-shrink-0" />
                     <span>{passwordStatus.message}</span>
                   </div>
@@ -2054,7 +2049,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <button
                     type="submit"
                     disabled={passwordStatus.type === 'loading'}
-                    className="px-4 py-2 bg-nvr-accent text-white font-medium rounded-buttons hover:opacity-90 transition-opacity text-xs cursor-pointer"
+                    className="px-4 py-2 bg-ui-accent text-white font-medium rounded-buttons hover:opacity-90 transition-opacity text-xs cursor-pointer"
                   >
                     {passwordStatus.type === 'loading' ? 'Updating...' : 'Update Password'}
                   </button>
@@ -2067,9 +2062,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="space-y-6">
                 {/* Theme Switcher */}
                 <div>
-                  <h3 className="text-sm font-medium text-nvr-text mb-1">Display Theme</h3>
-                  <p className="text-xs text-nvr-muted mb-3">
-                    Switch between NVR Night Mode (default) and high-contrast Light Mode.
+                  <h3 className="text-sm font-medium text-ui-text mb-1">Display Theme</h3>
+                  <p className="text-xs text-ui-muted mb-3">
+                    Switch between Night Mode (default) and high-contrast Light Mode.
                   </p>
                   <div className="grid grid-cols-2 gap-3">
                     <button
@@ -2078,8 +2073,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       aria-pressed={theme === 'dark'}
                       className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-inputs border text-xs font-medium transition-colors cursor-pointer ${
                         theme === 'dark'
-                          ? 'bg-nvr-accent/15 border-nvr-accent text-nvr-accent'
-                          : 'bg-nvr-surface border-nvr-border text-nvr-muted hover:text-nvr-text'
+                          ? 'bg-ui-accent/15 border-ui-accent text-ui-accent'
+                          : 'bg-ui-surface border-ui-border text-ui-muted hover:text-ui-text'
                       }`}
                     >
                       <Moon className="w-4 h-4" />
@@ -2092,8 +2087,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       aria-pressed={theme === 'light'}
                       className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-inputs border text-xs font-medium transition-colors cursor-pointer ${
                         theme === 'light'
-                          ? 'bg-nvr-accent/15 border-nvr-accent text-nvr-accent'
-                          : 'bg-nvr-surface border-nvr-border text-nvr-muted hover:text-nvr-text'
+                          ? 'bg-ui-accent/15 border-ui-accent text-ui-accent'
+                          : 'bg-ui-surface border-ui-border text-ui-muted hover:text-ui-text'
                       }`}
                     >
                       <Sun className="w-4 h-4" />
@@ -2104,24 +2099,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 {/* General Interface & Audio Preferences */}
                 <div>
-                  <h3 className="text-sm font-medium text-nvr-text mb-1">
+                  <h3 className="text-sm font-medium text-ui-text mb-1">
                     General Interface &amp; Audio Preferences
                   </h3>
-                  <p className="text-xs text-nvr-muted mb-3">
+                  <p className="text-xs text-ui-muted mb-3">
                     Configure clock display format, timeline scrubber density, default volume, and playback queue.
                   </p>
 
-                  <div className="space-y-4 bg-nvr-surface border border-nvr-border rounded-cards p-4">
+                  <div className="space-y-4 bg-ui-surface border border-ui-border rounded-cards p-4">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
-                        <label htmlFor="ui-time-format" className="block text-xs font-medium text-nvr-text mb-1.5">
+                        <label htmlFor="ui-time-format" className="block text-xs font-medium text-ui-text mb-1.5">
                           Time Display Format
                         </label>
                         <select
                           id="ui-time-format"
                           value={uiSettings.timeFormat}
                           onChange={(e) => updateUiSettings({ timeFormat: e.target.value as any })}
-                          className="w-full bg-nvr-bg border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text outline-none font-mono"
+                          className="w-full bg-ui-bg border border-ui-border focus:border-ui-accent rounded-inputs px-3 py-2 text-xs text-ui-text outline-none font-mono"
                         >
                           <option value="24h">24-Hour (15:04:05)</option>
                           <option value="12h">12-Hour (03:04:05 PM)</option>
@@ -2129,7 +2124,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </div>
 
                       <div>
-                        <label htmlFor="ui-timeline-density" className="block text-xs font-medium text-nvr-text mb-1.5">
+                        <label htmlFor="ui-timeline-density" className="block text-xs font-medium text-ui-text mb-1.5">
                           Timeline Scrubber Density
                         </label>
                         <select
@@ -2138,7 +2133,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           onChange={(e) =>
                             updateUiSettings({ timelineDensity: e.target.value as any })
                           }
-                          className="w-full bg-nvr-bg border border-nvr-border focus:border-nvr-accent rounded-inputs px-3 py-2 text-xs text-nvr-text outline-none font-mono"
+                          className="w-full bg-ui-bg border border-ui-border focus:border-ui-accent rounded-inputs px-3 py-2 text-xs text-ui-text outline-none font-mono"
                         >
                           <option value="standard">Standard (180px) — Spacious &amp; Detailed</option>
                           <option value="compact">Compact (130px) — Saves Screen Space</option>
@@ -2148,10 +2143,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
-                        <label htmlFor="ui-default-volume" className="text-xs font-medium text-nvr-text">
+                        <label htmlFor="ui-default-volume" className="text-xs font-medium text-ui-text">
                           Default Audio Volume
                         </label>
-                        <span className="text-xs font-mono text-nvr-accent">
+                        <span className="text-xs font-mono text-ui-accent">
                           {Math.round((uiSettings.defaultVolume ?? 0.8) * 100)}%
                         </span>
                       </div>
@@ -2165,23 +2160,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onChange={(e) =>
                           updateUiSettings({ defaultVolume: parseFloat(e.target.value) })
                         }
-                        className="w-full accent-nvr-accent cursor-pointer"
+                        className="w-full accent-ui-accent cursor-pointer"
                       />
                     </div>
 
-                    <div className="space-y-2.5 pt-3 border-t border-nvr-border">
+                    <div className="space-y-2.5 pt-3 border-t border-ui-border">
                       <label className="flex items-start gap-2.5 cursor-pointer">
                         <input
                           type="checkbox"
                           checked={uiSettings.showSeconds}
                           onChange={(e) => updateUiSettings({ showSeconds: e.target.checked })}
-                          className="mt-0.5 accent-nvr-accent"
+                          className="mt-0.5 accent-ui-accent"
                         />
                         <div>
-                          <span className="text-xs text-nvr-text font-medium">
+                          <span className="text-xs text-ui-text font-medium">
                             Show Seconds in Header Clock
                           </span>
-                          <p className="text-[11px] text-nvr-muted">
+                          <p className="text-[11px] text-ui-muted">
                             Display seconds (HH:mm:ss) or compact format without seconds (HH:mm).
                           </p>
                         </div>
@@ -2194,13 +2189,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           onChange={(e) =>
                             updateUiSettings({ continuousPlayback: e.target.checked })
                           }
-                          className="mt-0.5 accent-nvr-accent"
+                          className="mt-0.5 accent-ui-accent"
                         />
                         <div>
-                          <span className="text-xs text-nvr-text font-medium">
+                          <span className="text-xs text-ui-text font-medium">
                             Continuous Call Playback (Auto-play Next)
                           </span>
-                          <p className="text-[11px] text-nvr-muted">
+                          <p className="text-[11px] text-ui-muted">
                             Automatically play subsequent transmissions in chronological call log queue once current playback ends.
                           </p>
                         </div>
@@ -2209,14 +2204,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
-                <div className="flex justify-between items-center pt-2 border-t border-nvr-border">
-                  <span className="text-[11px] text-nvr-muted">
+                <div className="flex justify-between items-center pt-2 border-t border-ui-border">
+                  <span className="text-[11px] text-ui-muted">
                     All UI settings are automatically saved in browser (localStorage).
                   </span>
                   <button
                     type="button"
                     onClick={resetUiSettings}
-                    className="px-3.5 py-1.5 bg-nvr-surface border border-nvr-border hover:border-nvr-accent text-nvr-text rounded-buttons text-xs transition-colors cursor-pointer"
+                    className="px-3.5 py-1.5 bg-ui-surface border border-ui-border hover:border-ui-accent text-ui-text rounded-buttons text-xs transition-colors cursor-pointer"
                   >
                     Reset to Defaults
                   </button>

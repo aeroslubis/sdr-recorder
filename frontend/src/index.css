@@ -3,28 +3,28 @@
 @tailwind utilities;
 
 :root {
-  /* Dahua / Hikvision NVR Night Mode (Default) */
-  --nvr-bg-rgb: 11 15 20;
-  --nvr-surface-rgb: 18 24 32;
-  --nvr-elevated-rgb: 24 32 43;
-  --nvr-border-rgb: 38 50 66;
-  --nvr-text-rgb: 226 232 240;
-  --nvr-muted-rgb: 148 163 184;
-  --nvr-accent-rgb: 0 136 204;
-  --nvr-rec-rgb: 229 57 53;
-  --nvr-ok-rgb: 34 197 94;
-  --nvr-warn-rgb: 245 158 11;
+  /* Dahua / Hikvision Night Mode (Default) */
+  --ui-bg-rgb: 11 15 20;
+  --ui-surface-rgb: 18 24 32;
+  --ui-elevated-rgb: 24 32 43;
+  --ui-border-rgb: 38 50 66;
+  --ui-text-rgb: 226 232 240;
+  --ui-muted-rgb: 148 163 184;
+  --ui-accent-rgb: 0 136 204;
+  --ui-rec-rgb: 229 57 53;
+  --ui-ok-rgb: 34 197 94;
+  --ui-warn-rgb: 245 158 11;
 
-  --nvr-bg: #0b0f14;
-  --nvr-surface: #121820;
-  --nvr-elevated: #18202b;
-  --nvr-border: #263242;
-  --nvr-text: #e2e8f0;
-  --nvr-muted: #94a3b8;
-  --nvr-accent: #0088cc;
-  --nvr-rec: #e53935;
-  --nvr-ok: #22c55e;
-  --nvr-warn: #f59e0b;
+  --ui-bg: #0b0f14;
+  --ui-surface: #121820;
+  --ui-elevated: #18202b;
+  --ui-border: #263242;
+  --ui-text: #e2e8f0;
+  --ui-muted: #94a3b8;
+  --ui-accent: #0088cc;
+  --ui-rec: #e53935;
+  --ui-ok: #22c55e;
+  --ui-warn: #f59e0b;
 
   /* Typography — Font Families */
   --font-circular: 'Inter', 'Circular', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -79,28 +79,28 @@
 html.light,
 body.light,
 [data-theme="light"] {
-  /* Dahua / Hikvision NVR Light Mode */
-  --nvr-bg-rgb: 241 245 249;
-  --nvr-surface-rgb: 255 255 255;
-  --nvr-elevated-rgb: 226 232 240;
-  --nvr-border-rgb: 203 213 225;
-  --nvr-text-rgb: 15 23 42;
-  --nvr-muted-rgb: 71 85 105;
-  --nvr-accent-rgb: 2 132 199;
-  --nvr-rec-rgb: 220 38 38;
-  --nvr-ok-rgb: 22 163 74;
-  --nvr-warn-rgb: 217 119 6;
+  /* Dahua / Hikvision Light Mode */
+  --ui-bg-rgb: 241 245 249;
+  --ui-surface-rgb: 255 255 255;
+  --ui-elevated-rgb: 226 232 240;
+  --ui-border-rgb: 203 213 225;
+  --ui-text-rgb: 15 23 42;
+  --ui-muted-rgb: 71 85 105;
+  --ui-accent-rgb: 2 132 199;
+  --ui-rec-rgb: 220 38 38;
+  --ui-ok-rgb: 22 163 74;
+  --ui-warn-rgb: 217 119 6;
 
-  --nvr-bg: #f1f5f9;
-  --nvr-surface: #ffffff;
-  --nvr-elevated: #e2e8f0;
-  --nvr-border: #cbd5e1;
-  --nvr-text: #0f172a;
-  --nvr-muted: #475569;
-  --nvr-accent: #0284c7;
-  --nvr-rec: #dc2626;
-  --nvr-ok: #16a34a;
-  --nvr-warn: #d97706;
+  --ui-bg: #f1f5f9;
+  --ui-surface: #ffffff;
+  --ui-elevated: #e2e8f0;
+  --ui-border: #cbd5e1;
+  --ui-text: #0f172a;
+  --ui-muted: #475569;
+  --ui-accent: #0284c7;
+  --ui-rec: #dc2626;
+  --ui-ok: #16a34a;
+  --ui-warn: #d97706;
 
   --shadow-sm: rgba(15, 23, 42, 0.08) 0px 1px 3px 0px, rgba(15, 23, 42, 0.04) 0px 1px 2px -1px;
 
@@ -117,8 +117,8 @@ html, body, #root {
 
 body {
   margin: 0;
-  background-color: var(--nvr-bg);
-  color: var(--nvr-text);
+  background-color: var(--ui-bg);
+  color: var(--ui-text);
   font-family: var(--font-circular);
   letter-spacing: -0.007em;
   -webkit-font-smoothing: antialiased;

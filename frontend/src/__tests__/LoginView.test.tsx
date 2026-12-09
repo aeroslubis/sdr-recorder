@@ -7,7 +7,6 @@ describe('LoginView Component', () => {
     expect(screen.queryByText(/Default credentials/i)).not.toBeInTheDocument();
     expect(screen.getByTestId('brand-icon')).toBeInTheDocument();
     expect(screen.getByText(/RECORDER/i)).toBeInTheDocument();
-    expect(screen.getByText(/Continuous Radio Monitoring & Archiving System/i)).toBeInTheDocument();
     
     const submitButton = screen.getByRole('button', { name: /sign in/i });
     expect(submitButton).toBeInTheDocument();

@@ -445,24 +445,24 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
 
   return (
     <section
-      className={`flex flex-col h-full min-h-0 bg-nvr-surface border-b border-nvr-border overflow-hidden select-none ${className}`}
+      className={`flex flex-col h-full min-h-0 bg-ui-surface border-b border-ui-border overflow-hidden select-none ${className}`}
       aria-label="RF Waterfall Monitor"
     >
-      {/* Compact NVR Waterfall Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-nvr-elevated border-b border-nvr-border text-xs">
+      {/* Compact Waterfall Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-ui-elevated border-b border-ui-border text-xs">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold text-nvr-text pr-1">
-            <Activity className="w-3.5 h-3.5 text-nvr-accent" />
+          <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold text-ui-text pr-1">
+            <Activity className="w-3.5 h-3.5 text-ui-accent" />
             <span>RF WATERFALL</span>
           </div>
 
           {/* Center / Span Info Pill */}
-          <div className="px-2 py-0.5 rounded-pill bg-nvr-surface border border-nvr-border font-mono text-[11px] text-nvr-muted">
+          <div className="px-2 py-0.5 rounded-pill bg-ui-surface border border-ui-border font-mono text-[11px] text-ui-muted">
             CF {formatFreqMHz(effectiveCenterHz, 3)} MHz · Span {formatFreqMHz(effectiveSampleRate, 3)} MHz
           </div>
 
           {cursorFreqHz !== null && (
-            <div className="hidden xl:block px-2 py-0.5 rounded-pill bg-nvr-surface border border-nvr-border font-mono text-[11px] text-nvr-text">
+            <div className="hidden xl:block px-2 py-0.5 rounded-pill bg-ui-surface border border-ui-border font-mono text-[11px] text-ui-text">
               Cursor {formatFreqMHz(cursorFreqHz, 4)} MHz
             </div>
           )}
@@ -470,7 +470,7 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
           {adcOverload && hardwareConnected && (
             <div
               role="status"
-              className="px-2 py-0.5 rounded-pill bg-nvr-rec/15 border border-nvr-rec/50 font-mono text-[11px] font-semibold text-nvr-rec"
+              className="px-2 py-0.5 rounded-pill bg-ui-rec/15 border border-ui-rec/50 font-mono text-[11px] font-semibold text-ui-rec"
             >
               ADC OVERLOAD — REDUCE RF GAIN
             </div>
@@ -480,7 +480,7 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
         {/* Display Controls (Colormap, Auto Range, Min/Max dB, Brightness/Contrast, Zoom, FPS) */}
         <div className="flex flex-wrap items-center gap-2">
           {/* Colormap Selector */}
-          <label className="flex items-center gap-1 text-[11px] text-nvr-muted">
+          <label className="flex items-center gap-1 text-[11px] text-ui-muted">
             <span className="hidden sm:inline">Map</span>
             <select
               aria-label="Waterfall colormap"
@@ -488,7 +488,7 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
               onChange={(e) =>
                 updateSettings({ waterfallColormap: e.target.value as WaterfallColormap })
               }
-              className="bg-nvr-surface border border-nvr-border rounded-inputs px-1.5 py-0.5 text-[11px] font-mono text-nvr-text outline-none focus:border-nvr-accent"
+              className="bg-ui-surface border border-ui-border rounded-inputs px-1.5 py-0.5 text-[11px] font-mono text-ui-text outline-none focus:border-ui-accent"
             >
               {WATERFALL_COLORMAPS.map((cmap) => (
                 <option key={cmap} value={cmap}>
@@ -505,15 +505,15 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
             onClick={() => updateSettings({ waterfallAutoRange: !autoRange })}
             className={`px-2 py-0.5 rounded-buttons border text-[11px] font-mono transition-colors cursor-pointer ${
               autoRange
-                ? 'bg-nvr-accent/20 border-nvr-accent text-nvr-accent font-medium'
-                : 'bg-nvr-surface border-nvr-border text-nvr-muted hover:text-nvr-text'
+                ? 'bg-ui-accent/20 border-ui-accent text-ui-accent font-medium'
+                : 'bg-ui-surface border-ui-border text-ui-muted hover:text-ui-text'
             }`}
           >
             Auto Range
           </button>
 
           {/* Min / Max dB */}
-          <div className="flex items-center gap-1 text-[11px] font-mono text-nvr-muted">
+          <div className="flex items-center gap-1 text-[11px] font-mono text-ui-muted">
             <input
               type="number"
               aria-label="Minimum dB"
@@ -528,7 +528,7 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
                   updateSettings({ waterfallMinDb: parsed });
                 }
               }}
-              className="w-12 bg-nvr-surface border border-nvr-border rounded-inputs px-1 py-0.5 text-[11px] text-nvr-text disabled:opacity-50 outline-none"
+              className="w-12 bg-ui-surface border border-ui-border rounded-inputs px-1 py-0.5 text-[11px] text-ui-text disabled:opacity-50 outline-none"
               title="Min dB floor"
             />
             <span>/</span>
@@ -546,14 +546,14 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
                   updateSettings({ waterfallMaxDb: parsed });
                 }
               }}
-              className="w-12 bg-nvr-surface border border-nvr-border rounded-inputs px-1 py-0.5 text-[11px] text-nvr-text disabled:opacity-50 outline-none"
+              className="w-12 bg-ui-surface border border-ui-border rounded-inputs px-1 py-0.5 text-[11px] text-ui-text disabled:opacity-50 outline-none"
               title="Max dB ceiling"
             />
           </div>
 
           {/* Brightness & Contrast */}
-          <div className="hidden lg:flex items-center gap-2 text-[11px] text-nvr-muted">
-            <SlidersHorizontal className="w-3 h-3 text-nvr-muted" />
+          <div className="hidden lg:flex items-center gap-2 text-[11px] text-ui-muted">
+            <SlidersHorizontal className="w-3 h-3 text-ui-muted" />
             <label className="flex items-center gap-1" title={`Brightness: ${brightness}`}>
               <span>Brt</span>
               <input
@@ -566,7 +566,7 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
                 onChange={(e) =>
                   updateSettings({ waterfallBrightness: Number(e.target.value) })
                 }
-                className="w-14 accent-nvr-accent cursor-pointer"
+                className="w-14 accent-ui-accent cursor-pointer"
               />
             </label>
             <label className="flex items-center gap-1" title={`Contrast: ${contrast.toFixed(1)}`}>
@@ -581,14 +581,14 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
                 onChange={(e) =>
                   updateSettings({ waterfallContrast: Number(e.target.value) })
                 }
-                className="w-14 accent-nvr-accent cursor-pointer"
+                className="w-14 accent-ui-accent cursor-pointer"
               />
             </label>
           </div>
 
           {/* Visual Zoom Buttons */}
-          <div className="flex items-center gap-0.5 bg-nvr-surface border border-nvr-border rounded-inputs p-0.5">
-            <ZoomIn className="w-3 h-3 text-nvr-muted mx-1" />
+          <div className="flex items-center gap-0.5 bg-ui-surface border border-ui-border rounded-inputs p-0.5">
+            <ZoomIn className="w-3 h-3 text-ui-muted mx-1" />
             {ZOOM_LEVELS.map((z) => (
               <button
                 key={z}
@@ -596,8 +596,8 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
                 onClick={() => updateSettings({ waterfallZoom: z })}
                 className={`px-1.5 py-0.5 rounded text-[10px] font-mono transition-colors cursor-pointer ${
                   zoom === z
-                    ? 'bg-nvr-accent text-white font-semibold'
-                    : 'text-nvr-muted hover:text-nvr-text'
+                    ? 'bg-ui-accent text-white font-semibold'
+                    : 'text-ui-muted hover:text-ui-text'
                 }`}
               >
                 {z}x
@@ -610,7 +610,7 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
             type="button"
             aria-label="Reset view"
             onClick={handleResetView}
-            className="flex items-center gap-1 px-2 py-0.5 rounded-buttons bg-nvr-surface border border-nvr-border text-[11px] font-mono text-nvr-muted hover:text-nvr-text transition-colors cursor-pointer"
+            className="flex items-center gap-1 px-2 py-0.5 rounded-buttons bg-ui-surface border border-ui-border text-[11px] font-mono text-ui-muted hover:text-ui-text transition-colors cursor-pointer"
             title="Reset visual pan & zoom"
           >
             <RotateCcw className="w-3 h-3" />
@@ -618,13 +618,13 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
           </button>
 
           {/* FPS Selector */}
-          <label className="flex items-center gap-1 text-[11px] text-nvr-muted">
+          <label className="flex items-center gap-1 text-[11px] text-ui-muted">
             <span>FPS</span>
             <select
               aria-label="Waterfall FPS"
               value={fps}
               onChange={(e) => updateSettings({ waterfallFps: Number(e.target.value) })}
-              className="bg-nvr-surface border border-nvr-border rounded-inputs px-1.5 py-0.5 text-[11px] font-mono text-nvr-text outline-none focus:border-nvr-accent"
+              className="bg-ui-surface border border-ui-border rounded-inputs px-1.5 py-0.5 text-[11px] font-mono text-ui-text outline-none focus:border-ui-accent"
             >
               {FPS_OPTIONS.map((opt) => (
                 <option key={opt} value={opt}>
@@ -637,7 +637,7 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
       </div>
 
       {/* Display-Only Waterfall Canvas Viewport */}
-      <div ref={containerRef} className="relative flex-1 min-h-[180px] bg-nvr-bg overflow-hidden">
+      <div ref={containerRef} className="relative flex-1 min-h-[180px] bg-ui-bg overflow-hidden">
         <canvas
           ref={canvasRef}
           data-testid="waterfall-canvas"
@@ -652,8 +652,8 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
         />
 
         {!hardwareConnected && (
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none bg-nvr-bg/60">
-            <div className="px-3 py-1.5 rounded-pill bg-nvr-surface border border-nvr-border text-xs font-mono text-nvr-warn">
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none bg-ui-bg/60">
+            <div className="px-3 py-1.5 rounded-pill bg-ui-surface border border-ui-border text-xs font-mono text-ui-warn">
               SDR HARDWARE OFFLINE — DISPLAY STANDBY
             </div>
           </div>

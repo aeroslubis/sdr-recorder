@@ -59,7 +59,7 @@ export interface UiSettingsContextType {
 const UiSettingsContext = createContext<UiSettingsContextType | undefined>(undefined);
 
 /**
- * Persists NovaSDR waterfall visualization and general NVR interface preferences in localStorage.
+ * Persists NovaSDR waterfall visualization and general interface preferences in localStorage.
  */
 export const UiSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [settings, setSettings] = useState<UiSettings>(() => {

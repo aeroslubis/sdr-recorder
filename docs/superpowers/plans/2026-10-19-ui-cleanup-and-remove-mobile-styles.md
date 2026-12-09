@@ -111,7 +111,7 @@
 
 **Interfaces:**
 - Consumes: `DashboardLayoutProps { className?: string }`
-- Produces: Clean unified standard 3-column NVR layout with live spectrum visualizer always active and no mobile tab bars.
+- Produces: Clean unified standard 3-column layout with live spectrum visualizer always active and no mobile tab bars.
 
 - [ ] **Step 1: Update tests in `frontend/src/__tests__/DashboardLayout.test.tsx`**
   - Remove mobile navigation bar and mobile tab switching tests.

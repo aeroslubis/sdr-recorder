@@ -1,4 +1,4 @@
-//! Shared domain, database, and API data models for SDR-Recorder NVR.
+//! Shared domain, database, and API data models for SDR-Recorder.
 
 use std::fmt;
 use std::str::FromStr;
@@ -252,7 +252,7 @@ impl From<&SystemSettings> for WaterfallSettings {
     }
 }
 
-/// Persisted NVR transmission archive row (`transmissions` table).
+/// Persisted transmission archive row (`transmissions` table).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TransmissionRecord {
     pub id: i64,
@@ -264,7 +264,6 @@ pub struct TransmissionRecord {
     pub peak_rssi_dbfs: f64,
     pub file_path: String,
     pub file_size_bytes: u64,
-    pub is_starred: i32,
     pub notes: Option<String>,
     pub created_at: Option<String>,
 }

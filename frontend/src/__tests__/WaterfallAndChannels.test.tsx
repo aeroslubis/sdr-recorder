@@ -56,7 +56,7 @@ function encode0x02Frame(options: {
   return out;
 }
 
-describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2 NVR)', () => {
+describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2)', () => {
   beforeEach(() => {
     localStorage.clear();
     sessionStorage.clear();
@@ -184,7 +184,7 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2 NVR)', () => 
     const zoom1Btn = screen.getByRole('button', { name: '1x' });
     const zoom4Btn = screen.getByRole('button', { name: '4x' });
     fireEvent.click(zoom4Btn);
-    expect(zoom4Btn.className).toContain('bg-nvr-accent');
+    expect(zoom4Btn.className).toContain('bg-ui-accent');
 
     const canvas = screen.getByTestId('waterfall-canvas') as HTMLCanvasElement;
     vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
@@ -213,7 +213,7 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2 NVR)', () => 
 
     // Reset View returns active state to 1x
     fireEvent.click(screen.getByRole('button', { name: /reset view/i }));
-    expect(zoom1Btn.className).toContain('bg-nvr-accent');
+    expect(zoom1Btn.className).toContain('bg-ui-accent');
   });
 
   test('test_channel_click_activates_multi_frequency_channel_and_subchannel_focus', () => {

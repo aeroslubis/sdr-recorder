@@ -61,7 +61,7 @@ describe('Timeline Scrubber & Math Projection', () => {
 
     // Switching presets
     fireEvent.click(screen.getByRole('button', { name: '1h' }));
-    expect(screen.getByRole('button', { name: '1h' })).toHaveClass('bg-nvr-accent');
+    expect(screen.getByRole('button', { name: '1h' })).toHaveClass('bg-ui-accent');
 
     // Pan buttons
     fireEvent.click(screen.getByRole('button', { name: /Pan Right/i }));

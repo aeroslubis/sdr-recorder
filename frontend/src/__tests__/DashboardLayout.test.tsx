@@ -33,7 +33,7 @@ vi.mock('../audio/WebAudioPlayer', () => ({
   },
 }));
 
-describe('DashboardLayout Unified Single-Screen NVR Control Room', () => {
+describe('DashboardLayout Unified Single-Screen Control Room', () => {
   beforeEach(() => {
     localStorage.clear();
     global.fetch = vi.fn().mockImplementation((url: string) => {

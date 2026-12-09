@@ -58,7 +58,7 @@ function getPresetGroupLabel(preset: RadioPreset): string {
 }
 
 /**
- * Left NVR Channel Directory, Active Sub-Channels CH1..CH3 Focus Strip,
+ * Left Channel Directory, Active Sub-Channels CH1..CH3 Focus Strip,
  * and Focused Sub-Channel RF/Squelch control panel.
  */
 export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
@@ -150,23 +150,23 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
 
   return (
     <aside
-      className={`w-full h-full min-h-0 flex flex-col bg-nvr-bg text-nvr-text select-none overflow-hidden ${className}`}
+      className={`w-full h-full min-h-0 flex flex-col bg-ui-bg text-ui-text select-none overflow-hidden ${className}`}
       aria-label="Channel Sidebar"
     >
       {/* 1. Active Sub-Channels CH1..CH3 Focus Strip */}
-      <div className="p-3 border-b border-nvr-border bg-nvr-surface space-y-2">
+      <div className="p-3 border-b border-ui-border bg-ui-surface space-y-2">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-nvr-muted">
-            <Radio className="w-3.5 h-3.5 text-nvr-accent" />
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ui-muted">
+            <Radio className="w-3.5 h-3.5 text-ui-accent" />
             <span>Active Sub-Channels</span>
           </div>
-          <span className="text-[10px] font-mono text-nvr-muted">
+          <span className="text-[10px] font-mono text-ui-muted">
             {channels.length}/3 SLOTS
           </span>
         </div>
 
         {channels.length === 0 ? (
-          <div className="text-[11px] font-mono text-nvr-muted bg-nvr-bg border border-nvr-border rounded-inputs px-2.5 py-2 text-center">
+          <div className="text-[11px] font-mono text-ui-muted bg-ui-bg border border-ui-border rounded-inputs px-2.5 py-2 text-center">
             No active channel loaded
           </div>
         ) : (
@@ -179,10 +179,10 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                 ? 'OPEN'
                 : 'IDLE';
               const badgeClasses = ch.recording
-                ? 'bg-nvr-rec/20 text-nvr-rec border-nvr-rec/40'
+                ? 'bg-ui-rec/20 text-ui-rec border-ui-rec/40'
                 : ch.squelch_open
-                ? 'bg-nvr-ok/20 text-nvr-ok border-nvr-ok/40'
-                : 'bg-nvr-elevated text-nvr-muted border-nvr-border';
+                ? 'bg-ui-ok/20 text-ui-ok border-ui-ok/40'
+                : 'bg-ui-elevated text-ui-muted border-ui-border';
 
               return (
                 <button
@@ -192,20 +192,20 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                   aria-pressed={isFocused}
                   className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-inputs border text-left transition-colors cursor-pointer ${
                     isFocused
-                      ? 'bg-nvr-accent/15 border-nvr-accent text-nvr-text'
-                      : 'bg-nvr-bg border-nvr-border hover:border-nvr-accent/50 text-nvr-muted hover:text-nvr-text'
+                      ? 'bg-ui-accent/15 border-ui-accent text-ui-text'
+                      : 'bg-ui-bg border-ui-border hover:border-ui-accent/50 text-ui-muted hover:text-ui-text'
                   }`}
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      <span className="font-mono text-[11px] font-bold text-nvr-accent">
+                      <span className="font-mono text-[11px] font-bold text-ui-accent">
                         CH{ch.slot + 1}
                       </span>
-                      <span className="text-xs font-medium truncate text-nvr-text">
+                      <span className="text-xs font-medium truncate text-ui-text">
                         {ch.name}
                       </span>
                     </div>
-                    <div className="font-mono text-[10px] text-nvr-muted">
+                    <div className="font-mono text-[10px] text-ui-muted">
                       {formatFreqMHz(ch.frequency_hz)} MHz · {ch.modulation} ·{' '}
                       {ch.squelch_metric_dbfs.toFixed(1)} dBFS
                     </div>
@@ -225,12 +225,12 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
 
       {/* 2. Focused Sub-Channel RF / Squelch Details */}
       {focusedChannel && (
-        <div className="p-3 border-b border-nvr-border bg-nvr-surface/80 space-y-2.5">
+        <div className="p-3 border-b border-ui-border bg-ui-surface/80 space-y-2.5">
           <div className="flex items-center justify-between text-[11px]">
-            <span className="font-semibold uppercase tracking-wider text-nvr-muted">
+            <span className="font-semibold uppercase tracking-wider text-ui-muted">
               Focused: CH{focusedChannel.slot + 1}
             </span>
-            <span className="font-mono text-nvr-text">
+            <span className="font-mono text-ui-text">
               {formatFreqMHz(focusedChannel.frequency_hz)} MHz · {focusedChannel.modulation}
             </span>
           </div>
@@ -253,9 +253,9 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                 void Promise.resolve(onAutoSquelch?.(focusedChannel.slot)).catch(() => {});
               }}
               aria-label="Auto-Squelch"
-              className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-buttons bg-nvr-elevated border border-nvr-border hover:border-nvr-accent text-[11px] font-mono text-nvr-text transition-colors cursor-pointer"
+              className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-buttons bg-ui-elevated border border-ui-border hover:border-ui-accent text-[11px] font-mono text-ui-text transition-colors cursor-pointer"
             >
-              <Sparkles className="w-3.5 h-3.5 text-nvr-accent" />
+              <Sparkles className="w-3.5 h-3.5 text-ui-accent" />
               <span>Auto-Squelch</span>
             </button>
 
@@ -266,8 +266,8 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
               aria-pressed={liveUnsquelched}
               className={`flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-buttons border text-[11px] font-mono transition-colors cursor-pointer ${
                 liveUnsquelched
-                  ? 'bg-nvr-ok/20 border-nvr-ok text-nvr-ok font-semibold'
-                  : 'bg-nvr-elevated border-nvr-border hover:border-nvr-accent text-nvr-muted hover:text-nvr-text'
+                  ? 'bg-ui-ok/20 border-ui-ok text-ui-ok font-semibold'
+                  : 'bg-ui-elevated border-ui-border hover:border-ui-accent text-ui-muted hover:text-ui-text'
               }`}
             >
               {liveUnsquelched ? (
@@ -286,7 +286,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
         {visibleError && (
           <div
             role="alert"
-            className="mx-3 mt-2.5 flex items-start justify-between gap-2 px-2.5 py-2 rounded-inputs border border-nvr-rec/50 bg-nvr-rec/10 text-nvr-rec text-[11px]"
+            className="mx-3 mt-2.5 flex items-start justify-between gap-2 px-2.5 py-2 rounded-inputs border border-ui-rec/50 bg-ui-rec/10 text-ui-rec text-[11px]"
           >
             <div className="flex items-start gap-1.5 min-w-0">
               <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
@@ -296,38 +296,38 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
               type="button"
               onClick={dismissError}
               aria-label="Dismiss channel error"
-              className="shrink-0 p-0.5 rounded hover:bg-nvr-rec/20 text-nvr-rec cursor-pointer"
+              className="shrink-0 p-0.5 rounded hover:bg-ui-rec/20 text-ui-rec cursor-pointer"
             >
               <X className="w-3 h-3" />
             </button>
           </div>
         )}
         <div className="p-3 pb-2 space-y-2">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-nvr-muted">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-ui-muted">
             Channel Directory
           </div>
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-nvr-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-3.5 h-3.5 text-ui-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search channels or MHz..."
               aria-label="Search channels"
-              className="w-full bg-nvr-surface border border-nvr-border focus:border-nvr-accent rounded-inputs pl-8 pr-2.5 py-1.5 text-xs text-nvr-text placeholder:text-nvr-muted outline-none"
+              className="w-full bg-ui-surface border border-ui-border focus:border-ui-accent rounded-inputs pl-8 pr-2.5 py-1.5 text-xs text-ui-text placeholder:text-ui-muted outline-none"
             />
           </div>
         </div>
 
         <div className="flex-1 overflow-y-auto px-3 pb-3 space-y-3">
           {filteredGroups.length === 0 ? (
-            <div className="text-xs text-nvr-muted text-center py-6">
+            <div className="text-xs text-ui-muted text-center py-6">
               No matching channels
             </div>
           ) : (
             filteredGroups.map(([groupName, groupPresets]) => (
               <div key={groupName} className="space-y-1.5">
-                <div className="text-[10px] font-mono font-semibold uppercase tracking-wider text-nvr-muted px-1">
+                <div className="text-[10px] font-mono font-semibold uppercase tracking-wider text-ui-muted px-1">
                   {groupName}
                 </div>
                 <div className="space-y-1.5">
@@ -345,8 +345,8 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                         onClick={() => void handleActivatePreset(preset.id)}
                         className={`w-full text-left p-2.5 rounded-inputs border transition-colors cursor-pointer ${
                           isActive
-                            ? 'bg-nvr-surface border-nvr-accent text-nvr-text'
-                            : 'bg-nvr-surface/70 border-nvr-border hover:border-nvr-accent/60 text-nvr-text'
+                            ? 'bg-ui-surface border-ui-accent text-ui-text'
+                            : 'bg-ui-surface/70 border-ui-border hover:border-ui-accent/60 text-ui-text'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2 mb-1.5">
@@ -354,7 +354,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                             {preset.name}
                           </span>
                           {isActive && (
-                            <span className="shrink-0 px-1.5 py-0.5 rounded-pill bg-nvr-accent/20 border border-nvr-accent/40 text-nvr-accent font-mono text-[9px] font-semibold">
+                            <span className="shrink-0 px-1.5 py-0.5 rounded-pill bg-ui-accent/20 border border-ui-accent/40 text-ui-accent font-mono text-[9px] font-semibold">
                               ACTIVE
                             </span>
                           )}
@@ -364,7 +364,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                           {subChannels.map((sub, idx) => (
                             <span
                               key={`${String(preset.id)}-sub-${sub.slot ?? idx}`}
-                              className="px-1.5 py-0.5 rounded bg-nvr-elevated border border-nvr-border font-mono text-[10px] text-nvr-muted"
+                              className="px-1.5 py-0.5 rounded bg-ui-elevated border border-ui-border font-mono text-[10px] text-ui-muted"
                             >
                               {formatFreqMHz(sub.frequency_hz)} {sub.modulation}
                             </span>

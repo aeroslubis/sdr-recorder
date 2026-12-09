@@ -1,4 +1,4 @@
-//! Axum HTTP/WebSocket server and REST API for SDR-Recorder NVR v2.
+//! Axum HTTP/WebSocket server and REST API for SDR-Recorder v2.
 
 pub mod app;
 pub mod auth;

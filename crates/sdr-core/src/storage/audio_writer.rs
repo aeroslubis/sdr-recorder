@@ -133,8 +133,8 @@ pub fn save_transmission(
     conn.execute(
         "INSERT INTO transmissions (
             start_time, end_time, duration_sec, frequency_hz, modulation,
-            peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, NULL)",
+            peak_rssi_dbfs, file_path, file_size_bytes, notes
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL)",
         params![
             &start_time_iso,
             &end_time_iso,
@@ -168,7 +168,6 @@ pub fn save_transmission(
         peak_rssi_dbfs: tx.peak_rssi_dbfs,
         file_path: file_path_str,
         file_size_bytes,
-        is_starred: 0,
         notes: None,
         created_at,
     })

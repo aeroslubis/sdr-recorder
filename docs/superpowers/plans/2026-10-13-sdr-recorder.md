@@ -1,14 +1,14 @@
-# SDR-Recorder NVR Implementation Plan
+# SDR-Recorder Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build an NVR CCTV-style radio recording and live monitoring web application using RTL-SDR (with Airband AM, VHF/UHF NFM support), featuring squelch-gated voice recording with 500ms pre-roll, a 24-hour zoomable HTML5 canvas scrubber, BrowSDR-inspired hardware configuration, multi-day historical archive calendar, and a Supabase-themed dark UI with default credentials `admin` / `12345`.
+**Goal:** Build a CCTV-style radio recording and live monitoring web application using RTL-SDR (with Airband AM, VHF/UHF NFM support), featuring squelch-gated voice recording with 500ms pre-roll, a 24-hour zoomable HTML5 canvas scrubber, BrowSDR-inspired hardware configuration, multi-day historical archive calendar, and a Supabase-themed dark UI with default credentials `admin` / `12345`.
 
 **Architecture:** Python FastAPI backend with an asynchronous DSP/squelch pipeline, SQLite WAL database, and FFmpeg/PyAV audio encoding, coupled with a React/Vite/TypeScript frontend utilizing HTML5 Canvas for the 24h timeline scrubber, WebSockets for live audio and telemetry, and Web Audio API for playback DSP.
 
 **Tech Stack:** Python 3.11+, FastAPI, Uvicorn, NumPy, SQLite, FFmpeg, React 18, Vite, TypeScript, Tailwind CSS, Lucide React.
 
-**Spec:** [docs/superpowers/specs/2026-10-13-sdr-recorder-nvr-design.md](file:///home/aeros/workspace/agy/sdr-recorder/docs/superpowers/specs/2026-10-13-sdr-recorder-nvr-design.md)
+**Spec:** [docs/superpowers/specs/2026-10-13-sdr-recorder-design.md](file:///home/aeros/workspace/agy/sdr-recorder/docs/superpowers/specs/2026-10-13-sdr-recorder-design.md)
 
 ## Global Constraints
 
@@ -24,7 +24,7 @@
 1. **Pre-roll buffer boundary underflow on rapid squelch triggers:** Squelch opening and closing within <100ms must not crash the ring buffer or generate 0-byte corrupt audio files.
 2. **24-hour timeline coordinate mapping across zoom levels:** Zooming from 24h to 15m must maintain exact time alignment between canvas pixels and millisecond timestamps without floating-point drift.
 3. **HTTP Range requests for audio scrubbing:** Seeking across recorded audio clips via browser audio element must support partial content (`206 Partial Content`) cleanly without dropping playback.
-4. **Auto-retention storage limit race conditions:** Rapid bursts of incoming transmissions when disk is near the 90% threshold must safely purge old unstarred files without deleting actively recording files.
+4. **Auto-retention storage limit race conditions:** Rapid bursts of incoming transmissions when disk is near the 90% threshold must safely purge old expired files without deleting actively recording files.
 5. **WebSocket disconnect recovery:** Client network blips or page reloads must cleanly detach and reattach WebSocket audio listeners without leaving zombie streaming tasks on the backend.
 
 ---
@@ -280,7 +280,7 @@ git commit -m "feat(api): implement auth login with admin/12345 and radio contro
 
 ---
 
-### Task 5: NVR Recordings Archive, Timeline API & Auto-Retention Worker
+### Task 5: Recordings Archive, Timeline API & Auto-Retention Worker
 
 **Files:**
 - Create: `backend/storage/retention.py`
@@ -291,12 +291,11 @@ git commit -m "feat(api): implement auth login with admin/12345 and radio contro
 - Produces:
   - `GET /api/recordings/timeline?date=YYYY-MM-DD`
   - `GET /api/recordings/active-dates?month=YYYY-MM`
-  - `GET /api/recordings?date=&frequency=&starred=&limit=&offset=`
+  - `GET /api/recordings?date=&frequency=&limit=&offset=`
   - `GET /api/recordings/{id}/audio` (HTTP 206 Partial Content support)
-  - `POST /api/recordings/{id}/star`
   - `run_retention_purge(db_conn, storage_dir, max_days, max_disk_percent) -> int`
 
-- [ ] **Step 1: Write failing test for timeline interval queries, star toggling, and auto-retention purge**
+- [ ] **Step 1: Write failing test for timeline interval queries and auto-retention purge**
 
 ```python
 # backend/tests/test_recordings_retention.py
@@ -305,12 +304,12 @@ from datetime import datetime, timedelta
 from backend.storage.retention import run_retention_purge
 from backend.database import get_connection
 
-def test_retention_purge_protects_starred_and_purges_old(tmp_path):
+def test_retention_purge_removes_expired(tmp_path):
     db_file = str(tmp_path / "test_ret.db")
     storage_dir = tmp_path / "recordings"
     storage_dir.mkdir()
-    # Populate test transmissions: 1 old unstarred, 1 old starred, 1 recent
-    # Verify run_retention_purge removes only the old unstarred record and file
+    # Populate test transmissions: 1 old, 1 recent
+    # Verify run_retention_purge removes only the old record and file
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -320,7 +319,7 @@ Expected: FAIL
 
 - [ ] **Step 3: Implement `run_retention_purge` in `backend/storage/retention.py` and endpoints in `backend/routers/recordings_router.py`**
 
-Include HTTP range requests for `.opus` / `.mp3` / `.wav` audio streaming, star toggling, date-indexed timeline queries, and calendar active-dates endpoint.
+Include HTTP range requests for `.opus` / `.mp3` / `.wav` audio streaming, date-indexed timeline queries, and calendar active-dates endpoint.
 
 - [ ] **Step 4: Run test to verify it passes**
 
@@ -491,7 +490,7 @@ git commit -m "feat(frontend): add radio tuning panel, s-meter squelch bar, and 
 
 ---
 
-### Task 9: 24-Hour Zoomable Canvas Scrubber & NVR Playback Engine
+### Task 9: 24-Hour Zoomable Canvas Scrubber & Playback Engine
 
 **Files:**
 - Create: `frontend/src/components/TimelineScrubber.tsx`
@@ -558,10 +557,10 @@ git commit -m "feat(frontend): implement 24h canvas timeline scrubber and web au
 **Interfaces:**
 - Produces:
   - `HistoryDatePicker`: Calendar popover marking recording days with phosphor green dots (`●`), previous/next day buttons.
-  - `CallLogPanel`: Right sidebar listing chronological call cards, search filter, starred filter, quick play, and download buttons.
-  - `DashboardLayout`: Integrates TopBar, Left Panel, Center Scrubber, and Right Call Log into a responsive 3-column NVR layout.
+  - `CallLogPanel`: Right sidebar listing chronological call cards, search filter, quick play, and download buttons.
+  - `DashboardLayout`: Integrates TopBar, Left Panel, Center Scrubber, and Right Call Log into a responsive 3-column layout.
 
-- [ ] **Step 1: Write failing component test for CallLogPanel filtering and star toggle**
+- [ ] **Step 1: Write failing component test for CallLogPanel filtering**
 
 ```tsx
 // frontend/src/__tests__/CallLogPanel.test.tsx
@@ -573,8 +572,8 @@ const sampleCalls = [
   { id: 2, startTime: '14:28:45', durationSec: 7.8, frequencyHz: 118200000, peakRssi: -28, isStarred: false }
 ];
 
-test('renders call list and filters by starred', () => {
-  render(<CallLogPanel calls={sampleCalls} onPlay={jest.fn()} onToggleStar={jest.fn()} />);
+test('renders call list', () => {
+  render(<CallLogPanel calls={sampleCalls} onPlay={jest.fn()} />);
   expect(screen.getByText(/14:32:10/i)).toBeInTheDocument();
   expect(screen.getByText(/14:28:45/i)).toBeInTheDocument();
 });
@@ -587,7 +586,7 @@ Expected: FAIL
 
 - [ ] **Step 3: Implement `HistoryDatePicker`, `CallLogPanel`, and assemble `DashboardLayout`**
 
-Create calendar popover fetching `/api/recordings/active-dates`, call list cards with star toggling, and complete unified dashboard view in `DashboardLayout.tsx`.
+Create calendar popover fetching `/api/recordings/active-dates`, call list cards, and complete unified dashboard view in `DashboardLayout.tsx`.
 
 - [ ] **Step 4: Run test to verify it passes**
 
@@ -623,7 +622,7 @@ import time
 from fastapi.testclient import TestClient
 from backend.main import create_app
 
-def test_full_nvr_cycle_with_simulator():
+def test_full_ui_cycle_with_simulator():
     app = create_app(force_simulator=True)
     client = TestClient(app)
     

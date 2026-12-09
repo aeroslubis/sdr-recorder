@@ -34,7 +34,7 @@ Users logging into the WebUI want to avoid re-entering credentials on repeat vis
 
 1. **Browser Password Manager + "Remember me" Checkbox (Chosen):** Combines proper `<form>`/`name`/`autocomplete` attributes for browser-native password saving with a `remember_me` flag that switches between `sessionStorage` (24h) and `localStorage` (30d). Safest and simplest; works over LAN HTTP even when browsers restrict password auto-save on non-HTTPS origins.
 2. **Browser Form Semantics Only (Dropped):** Zero backend changes, but keeps sessions locked to 24h in `localStorage` and offers no control on shared devices or non-HTTPS LAN hosts.
-3. **Refresh Tokens in SQLite + "Remember me" (Dropped):** Enables cross-restart token revocation, but adds unnecessary schema, endpoint, and client-retry complexity for a single-admin NVR.
+3. **Refresh Tokens in SQLite + "Remember me" (Dropped):** Enables cross-restart token revocation, but adds unnecessary schema, endpoint, and client-retry complexity for a single-admin recorder.
 
 ## 5. Architecture & Component Changes
 

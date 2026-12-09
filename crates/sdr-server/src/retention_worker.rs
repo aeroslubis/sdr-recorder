@@ -1,4 +1,4 @@
-//! Hourly background retention worker purging expired or over-quota unstarred recordings.
+//! Hourly background retention worker purging expired or over-quota recordings.
 
 use std::time::Duration;
 

@@ -3,7 +3,7 @@ import { SettingsModal } from '../components/SettingsModal';
 import { ThemeProvider } from '../context/ThemeContext';
 import { UiSettingsProvider } from '../context/UiSettingsContext';
 
-describe('SettingsModal (7-Tab v2 NVR)', () => {
+describe('SettingsModal (7-Tab v2)', () => {
   const mockDongleConfig = {
     device_index: 0,
     ppm_offset: 0,

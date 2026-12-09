@@ -8,7 +8,7 @@ services:
       - "${SDR_PORT:-8000}:8000"
     environment:
       - TZ=${TZ:-Asia/Jayapura}
-      - JWT_SECRET=${JWT_SECRET:-sdr-recorder-nvr-default-secret-key-change-in-production}
+      - JWT_SECRET=${JWT_SECRET:-sdr-recorder-default-secret-key-change-in-production}
     volumes:
       # Persistent SQLite WAL database, recordings & dongle logs
       - ./storage:/app/storage

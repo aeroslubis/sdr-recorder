@@ -1,14 +1,14 @@
-# SDR-Recorder NVR v2 (Rust Backend, RF Waterfall & Dahua/Hikvision WebUI) Implementation Plan
+# SDR-Recorder v2 (Rust Backend, RF Waterfall & Dahua/Hikvision WebUI) Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Rebuild SDR-Recorder NVR as a single-binary Rust + embedded React/TypeScript application featuring NovaSDR-inspired raw IQ waterfall streaming & configuration, simultaneous recording of 1–3 in-band frequencies per Channel, and a Night/Light-switchable Dahua/Hikvision single-screen NVR WebUI.
+**Goal:** Rebuild SDR-Recorder as a single-binary Rust + embedded React/TypeScript application featuring NovaSDR-inspired raw IQ waterfall streaming & configuration, simultaneous recording of 1–3 in-band frequencies per Channel, and a Night/Light-switchable Dahua/Hikvision single-screen WebUI.
 
 **Architecture:** A Cargo workspace splits domain/DSP/SQLite/storage (`crates/sdr-core`) from the Axum HTTP/WebSocket server, `rtl_sdr` IQ ingest loop, and `rust-embed` static UI host (`crates/sdr-server`). Incoming 8-bit unsigned IQ splits into a `rustfft` + `zstd` display-only waterfall branch and 1–3 parallel NCO/decimation/demodulation/squelch pipelines, while the redesigned `frontend/` React 18 SPA delivers a 3-column Dahua/Hikvision control room over REST + `/ws/live`.
 
 **Tech Stack:** Rust (Axum, Tokio, `rusqlite` bundled, `rustfft`, `zstd`, `rust-embed`, `jsonwebtoken`, `bcrypt`, `hound`, `flacenc`, `clap`, `chrono`, `chrono-tz`), System CLI (`rtl_sdr`, `rtl_test`, `rtl_biast`, optional `ffmpeg`), Frontend (React 18, TypeScript strict, Vite, Tailwind CSS, HTML5 Canvas, Web Audio API, Vitest + Testing Library).
 
-**Spec:** [2026-12-01-rust-waterfall-nvr-design.md](file:///home/dev/workspaces/sdr-recorder/docs/superpowers/specs/2026-12-01-rust-waterfall-nvr-design.md)
+**Spec:** [2026-12-01-rust-waterfall-design.md](file:///home/dev/workspaces/sdr-recorder/docs/superpowers/specs/2026-12-01-rust-waterfall-design.md)
 
 ## Global Constraints
 
@@ -18,7 +18,7 @@
 - Frequency validation parity across Rust & TypeScript: max `450.000 MHz`; `Airband` `108.000–137.000 MHz`; `Ham` `144.000–148.000 MHz` or `420.000–450.000 MHz`; max `3` sub-frequencies per Channel within `usable_bw = 0.85 * sample_rate`.
 - Waterfall is strictly display-only (no click-to-tune or drag-to-tune); frequency changes occur only by selecting a Channel or focusing an active sub-channel.
 - Single user authentication (`admin` / default `12345`, `bcrypt`-compatible), empty login form inputs by default, no user registration UI.
-- Retention cleanup never deletes rows with `is_starred = 1`; recording folders (`YYYY-MM-DD`) and API timelines honor `system_settings.server_timezone`.
+- Retention cleanup purges expired rows and enforces the disk quota; recording folders (`YYYY-MM-DD`) and API timelines honor `system_settings.server_timezone`.
 - All WebUI copy, API errors, and code comments are in English; WebUI supports instant Night Mode (default) and Light Mode switching.
 
 ## Review Focus
@@ -55,7 +55,7 @@
 
 Create `crates/sdr-core/tests/db_migrations.rs` asserting:
 - `test_fresh_init_seeds_admin_12345_and_defaults`: initializes a temp DB, verifies `users` has `admin` whose hash verifies `"12345"` via `bcrypt::verify`, `radio_config (id=1)` has `118_200_000`, `system_settings (id=1)` has `waterfall_fft_size == 16384` and `waterfall_compression == "zstd"`, and `active_channels` has slot `0` seeded from `radio_config`.
-- `test_upgrade_v1_database_preserves_data_and_bcrypt`: creates a raw SQLite DB with only the v1 schema (`users` with a `$2b$12$` hash, `presets` without `frequencies_json`, `system_settings` without `waterfall_*`, and `transmissions` with `is_starred = 1`), runs `init_db`, and asserts existing rows remain intact, `presets.frequencies_json` & `system_settings.waterfall_*` columns exist, `active_channels` slot `0` is seeded from `radio_config`, and `is_starred == 1` rows are untouched.
+- `test_upgrade_v1_database_preserves_data_and_bcrypt`: creates a raw SQLite DB with only the v1 schema (`users` with a `$2b$12$` hash, `presets` without `frequencies_json`, `system_settings` without `waterfall_*`, and `transmissions` with legacy columns), runs `init_db`, and asserts existing rows remain intact, `presets.frequencies_json` & `system_settings.waterfall_*` columns exist, `active_channels` slot `0` is seeded from `radio_config`, and transmission rows are untouched.
 
 - [ ] **Step 2: Run test to verify it fails**
 
@@ -231,7 +231,7 @@ git commit -m "feat(dsp): add parallel 1-3 channel DDC, demodulators, bandpass f
 
 ---
 
-### Task 5: Pure-Rust Audio Writer (WAV/FLAC + Optional `ffmpeg`) & Star-Protected Retention
+### Task 5: Pure-Rust Audio Writer (WAV/FLAC + Optional `ffmpeg`) & Retention
 
 **Files:**
 - Create: `crates/sdr-core/src/utils/mod.rs`
@@ -254,7 +254,7 @@ git commit -m "feat(dsp): add parallel 1-3 channel DDC, demodulators, bandpass f
 Create `crates/sdr-core/tests/storage_retention.rs` asserting:
 - `test_save_wav_and_flac_pure_rust_with_peak_normalization`: saves a synthetic PCM transmission in `"wav"` and `"flac"`, confirms files exist under `<storage_dir>/recordings/<YYYY-MM-DD>/ch_<freq>_<YYYYMMDD_HHMMSS>.<ext>`, peak amplitude normalized, and DB rows inserted.
 - `test_missing_ffmpeg_falls_back_to_wav`: calls `save_transmission(..., "opus", None)` (simulating missing `ffmpeg`) and asserts it succeeds, writes a `.wav` file, and stores the `.wav` path in `transmissions`.
-- `test_retention_never_deletes_starred_recordings`: inserts an expired unstarred row (`is_starred = 0`, 30 days old) and an expired starred row (`is_starred = 1`, 30 days old), runs `run_retention_purge(..., 14, 90)`, and asserts the unstarred file/row is deleted while the starred file/row remains intact.
+- `test_retention_deletes_expired_recordings_and_keeps_recent`: inserts an expired row (30 days old) and a recent row, runs `run_retention_purge(..., 14, 90)`, and asserts the expired file/row is deleted while the recent file/row remains intact.
 
 - [ ] **Step 2: Run test to verify it fails**
 
@@ -263,7 +263,7 @@ Expected: FAIL (`storage`/`utils` modules missing).
 
 - [ ] **Step 3: Implement `timezone.rs`, `audio_writer.rs`, and `retention.rs`**
 
-Use `hound` for `.wav`, `flacenc` for pure-Rust `.flac`, and `std::process::Command` for optional `ffmpeg` `.opus`/`.mp3` conversion (falling back to `.wav` if `ffmpeg_bin` is `None` or fails). Implement `run_retention_purge` querying `is_starred = 0` only for both age cutoff and FIFO disk quota eviction.
+Use `hound` for `.wav`, `flacenc` for pure-Rust `.flac`, and `std::process::Command` for optional `ffmpeg` `.opus`/`.mp3` conversion (falling back to `.wav` if `ffmpeg_bin` is `None` or fails). Implement `run_retention_purge` querying transmissions for both age cutoff and FIFO disk quota eviction.
 
 - [ ] **Step 4: Run tests to verify they pass**
 
@@ -274,7 +274,7 @@ Expected: PASS.
 
 ```bash
 git add crates/sdr-core/src/utils/ crates/sdr-core/src/storage/ crates/sdr-core/src/lib.rs crates/sdr-core/tests/storage_retention.rs
-git commit -m "feat(storage): add pure-Rust WAV/FLAC writer, ffmpeg fallback, timezone paths, and star-safe retention"
+git commit -m "feat(storage): add pure-Rust WAV/FLAC writer, ffmpeg fallback, timezone paths, and retention"
 ```
 
 ---
@@ -305,7 +305,7 @@ git commit -m "feat(storage): add pure-Rust WAV/FLAC writer, ffmpeg fallback, ti
 Create `crates/sdr-server/tests/rest_api.rs` using `tower::ServiceExt::oneshot` against an isolated temp SQLite DB (`test_mode = true`) asserting:
 - `test_login_admin_12345_and_token_revocation`: `POST /api/auth/login` with `admin`/`12345` returns `200` + JWT (`remember_me: true` gives 30d `exp`), `/api/auth/me` succeeds, `POST /api/auth/logout` revokes token so subsequent `/api/auth/me` returns `401`.
 - `test_preset_multi_freq_crud_and_activate_channel`: creates a 3-freq preset (`434.650 / 434.750 / 434.850 MHz`), verifies out-of-span preset (`118.200 + 434.650`) returns `400`, activates the 3-freq preset via `POST /api/radio/activate-channel/{id}`, verifies `active_channels` has 3 rows and `POST /api/radio/focus` switches `focused_slot`.
-- `test_recordings_range_206_416_and_api_404_guard`: serves a test WAV file with `Range: bytes=0-99` (`206 Partial Content`, exact `Content-Range`) and `Range: bytes=999999-` (`416`), toggles star & notes, and checks `GET /api/nonexistent` returns `404` JSON.
+- `test_recordings_range_206_416_and_api_404_guard`: serves a test WAV file with `Range: bytes=0-99` (`206 Partial Content`, exact `Content-Range`) and `Range: bytes=999999-` (`416`), updates notes, and checks `GET /api/nonexistent` returns `404` JSON.
 
 - [ ] **Step 2: Run test to verify it fails**
 
@@ -316,7 +316,7 @@ Expected: FAIL (`app`, `auth`, `routes` missing).
 
 - `crates/sdr-server/Cargo.toml`: `axum` (with `ws`), `tokio` (full), `tower-http` (`cors`), `jsonwebtoken`, `bcrypt`, `rust-embed`, `mime_guess`, `clap`, `tracing`, `tracing-subscriber`, `nix` (for `USBDEVFS_RESET` ioctl on Linux), `sdr-core`.
 - Implement `--reset-password` CLI flag in `main.rs` (resets `admin` password to `12345` or env `DEFAULT_ADMIN_PASSWORD` and exits cleanly).
-- Ensure `recordings.rs` supports `GET /api/recordings` filters (`date`, `frequency_hz`, `starred`, `q`), `timeline`, `active-dates`, `Range` `206`/`416` streaming, `?download=true` `Content-Disposition`, `star`, `notes`, and `DELETE`.
+- Ensure `recordings.rs` supports `GET /api/recordings` filters (`date`, `frequency_hz`, `q`), `timeline`, `active-dates`, `Range` `206`/`416` streaming, `?download=true` `Content-Disposition`, `notes`, and `DELETE`.
 
 - [ ] **Step 4: Run tests to verify they pass**
 
@@ -414,7 +414,7 @@ Expected: FAIL against updated Dahua theme classes / `UiSettingsContext` waterfa
 
 - [ ] **Step 3: Implement CSS tokens, Contexts, and redesigned `LoginView.tsx`**
 
-Define CSS-variable tokens in `index.css` (`--nvr-bg`, `--nvr-surface`, `--nvr-elevated`, `--nvr-border`, `--nvr-text`, `--nvr-muted`, `--nvr-accent`, `--nvr-rec`, `--nvr-ok`, `--nvr-warn`) for both `:root` (Night Mode `#0b0f14` / `#121820` / `#18202b` / `#263242`) and `:root.light` (Light Mode `#f1f5f9` / `#ffffff` / `#e2e8f0` / `#cbd5e1`). Map them cleanly in `tailwind.config.js` and update `ThemeContext`, `UiSettingsContext`, and `LoginView`.
+Define CSS-variable tokens in `index.css` (`--ui-bg`, `--ui-surface`, `--ui-elevated`, `--ui-border`, `--ui-text`, `--ui-muted`, `--ui-accent`, `--ui-rec`, `--ui-ok`, `--ui-warn`) for both `:root` (Night Mode `#0b0f14` / `#121820` / `#18202b` / `#263242`) and `:root.light` (Light Mode `#f1f5f9` / `#ffffff` / `#e2e8f0` / `#cbd5e1`). Map them cleanly in `tailwind.config.js` and update `ThemeContext`, `UiSettingsContext`, and `LoginView`.
 
 - [ ] **Step 4: Run tests to verify they pass**
 
@@ -425,7 +425,7 @@ Expected: PASS.
 
 ```bash
 git add frontend/src/index.css frontend/tailwind.config.js frontend/src/context/ frontend/src/components/LoginView.tsx frontend/src/__tests__/ThemeAndLogin.test.tsx
-git commit -m "feat(ui): implement Night/Light Dahua NVR design tokens, settings context, and LoginView"
+git commit -m "feat(ui): implement Night/Light Dahua design tokens, settings context, and LoginView"
 ```
 
 ---
@@ -477,7 +477,7 @@ git commit -m "feat(ui): build Dahua TopBar, ChannelSidebar (1-3 freq), S-Meter,
 
 ---
 
-### Task 10: 24h NVR Timeline, Playback Deck, Archive Call Log, 7-Tab SettingsModal & DashboardLayout
+### Task 10: 24h Timeline, Playback Deck, Archive Call Log, 7-Tab SettingsModal & DashboardLayout
 
 **Files:**
 - Modify: `frontend/src/components/TimelineScrubber.tsx`
@@ -553,5 +553,5 @@ Expected: All unit/integration tests pass, release binary compiles cleanly, and 
 
 ```bash
 git add -A
-git commit -m "chore(build): remove legacy v1 files and finalize Rust NVR v2 build, CI, and docs"
+git commit -m "chore(build): remove legacy v1 files and finalize Rust v2 build, CI, and docs"
 ```

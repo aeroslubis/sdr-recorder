@@ -226,30 +226,30 @@ fn test_upgrade_v1_database_preserves_data_and_bcrypt() {
         raw.execute(
             "INSERT INTO transmissions (
                 start_time, end_time, duration_sec, frequency_hz, modulation,
-                peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
+                peak_rssi_dbfs, file_path, file_size_bytes, notes
             ) VALUES (
                 '2026-10-13T12:00:00+09:00', '2026-10-13T12:00:06+09:00', 6.0,
                 434750000, 'NFM', -34.5,
                 '2026-10-13/ch_434750000_20261013_120000.opus', 18432,
-                1, 'Important call'
+                'Important call'
             )",
             [],
         )
-        .expect("insert starred transmission");
+        .expect("insert important transmission");
 
         raw.execute(
             "INSERT INTO transmissions (
                 start_time, end_time, duration_sec, frequency_hz, modulation,
-                peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
+                peak_rssi_dbfs, file_path, file_size_bytes, notes
             ) VALUES (
                 '2026-10-13T12:05:00+09:00', '2026-10-13T12:05:02+09:00', 2.0,
                 434750000, 'NFM', -40.0,
                 '2026-10-13/ch_434750000_20261013_120500.opus', 6144,
-                0, NULL
+                NULL
             )",
             [],
         )
-        .expect("insert unstarred transmission");
+        .expect("insert routine transmission");
     }
 
     let mut cfg = AppConfig::from_env();
@@ -343,26 +343,30 @@ fn test_upgrade_v1_database_preserves_data_and_bcrypt() {
     assert!((active[0].squelch_threshold - (-48.0)).abs() < 1e-6);
     assert!(active[0].is_focused);
 
-    // 6. transmissions (including is_starred = 1) remain untouched
-    let (starred_count, total_count): (i64, i64) = conn
-        .query_row(
-            "SELECT SUM(CASE WHEN is_starred = 1 THEN 1 ELSE 0 END), COUNT(*) FROM transmissions",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .expect("query transmissions counts");
-    assert_eq!(starred_count, 1);
+    // 6. transmission rows remain untouched and the legacy is_starred column is dropped
+    let transmission_cols = table_columns(&conn, "transmissions");
+    assert!(
+        !transmission_cols.contains("is_starred"),
+        "legacy is_starred column must be dropped during migration"
+    );
+
+    let total_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM transmissions", [], |r| r.get(0))
+        .expect("query transmissions count");
     assert_eq!(total_count, 2);
 
-    let (starred_path, starred_notes): (String, Option<String>) = conn
+    let (important_path, important_notes): (String, Option<String>) = conn
         .query_row(
-            "SELECT file_path, notes FROM transmissions WHERE is_starred = 1",
+            "SELECT file_path, notes FROM transmissions WHERE notes IS NOT NULL",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
-        .expect("query starred transmission");
-    assert_eq!(starred_path, "2026-10-13/ch_434750000_20261013_120000.opus");
-    assert_eq!(starred_notes.as_deref(), Some("Important call"));
+        .expect("query important transmission");
+    assert_eq!(
+        important_path,
+        "2026-10-13/ch_434750000_20261013_120000.opus"
+    );
+    assert_eq!(important_notes.as_deref(), Some("Important call"));
 
     // 7. Running init_db again remains idempotent
     init_db(&db_path, &cfg).expect("re-running init_db after upgrade must succeed");

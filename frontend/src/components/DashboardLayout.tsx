@@ -937,9 +937,9 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
 
   return (
     <div
-      className={`h-screen max-h-screen overflow-hidden bg-nvr-bg text-nvr-text flex flex-col font-circular ${className}`}
+      className={`h-screen max-h-screen overflow-hidden bg-ui-bg text-ui-text flex flex-col font-circular ${className}`}
     >
-      {/* 1. NVR Status TopBar */}
+      {/* 1. Status TopBar */}
       <TopBar
         frequencyHz={tunerCenterHz}
         activeChannelName={activeChannelName}
@@ -959,8 +959,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
 
       {/* 2. Single-Screen 3-Column Control Room (All columns simultaneously visible) */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* Left Column: NVR Channel Directory + CH1..CH3 Focus Strip + Squelch Controls */}
-        <div className="w-72 xl:w-80 shrink-0 border-r border-nvr-border bg-nvr-surface h-full min-h-0 flex flex-col overflow-hidden">
+        {/* Left Column: Channel Directory + CH1..CH3 Focus Strip + Squelch Controls */}
+        <div className="w-72 xl:w-80 shrink-0 border-r border-ui-border bg-ui-surface h-full min-h-0 flex flex-col overflow-hidden">
           <ChannelSidebar
             presets={presets}
             activeChannelId={activeChannelId}
@@ -978,7 +978,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
         </div>
 
         {/* Center Column: RF Waterfall Monitor + 24h Timeline Scrubber + Playback Deck */}
-        <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden p-0 gap-0 bg-nvr-bg h-full">
+        <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden p-0 gap-0 bg-ui-bg h-full">
           {/* Display-Only NovaSDR RF Waterfall Monitor */}
           <div className="flex-1 min-h-[210px] flex flex-col overflow-hidden">
             <WaterfallMonitor
@@ -1047,7 +1047,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
         </main>
 
         {/* Right Column: HistoryDatePicker & Archive Call Log */}
-        <div className="w-80 xl:w-[340px] h-full max-h-full min-h-0 shrink-0 border-l border-nvr-border bg-nvr-surface flex flex-col overflow-hidden">
+        <div className="w-80 xl:w-[340px] h-full max-h-full min-h-0 shrink-0 border-l border-ui-border bg-ui-surface flex flex-col overflow-hidden">
           <CallLogPanel
             calls={calls}
             selectedCallId={selectedCallId}

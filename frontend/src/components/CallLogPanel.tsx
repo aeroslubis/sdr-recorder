@@ -23,8 +23,6 @@ export interface CallLogItem {
   peakRssi?: number;
   peak_rssi?: number;
   peak_rssi_dbfs?: number;
-  isStarred?: boolean;
-  is_starred?: boolean | number;
   notes?: string;
   file_path?: string;
 }
@@ -100,19 +98,19 @@ export const CallLogPanel: React.FC<CallLogPanelProps> = ({
 
   return (
     <aside
-      className={`w-full h-full max-h-full min-h-0 bg-nvr-surface flex flex-col overflow-hidden select-none ${className}`}
+      className={`w-full h-full max-h-full min-h-0 bg-ui-surface flex flex-col overflow-hidden select-none ${className}`}
       aria-label="Call Log History Panel"
     >
       {/* Top Header, Date Picker & Filter Controls */}
-      <div className="p-3 border-b border-nvr-border flex flex-col gap-2 bg-nvr-surface flex-shrink-0">
+      <div className="p-3 border-b border-ui-border flex flex-col gap-2 bg-ui-surface flex-shrink-0">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5">
-            <Radio className="w-3.5 h-3.5 text-nvr-accent" />
-            <h2 className="text-[11px] font-semibold text-nvr-muted uppercase tracking-wider">
+            <Radio className="w-3.5 h-3.5 text-ui-accent" />
+            <h2 className="text-[11px] font-semibold text-ui-muted uppercase tracking-wider">
               Call Log History
             </h2>
           </div>
-          <span className="text-[11px] font-mono text-nvr-muted">
+          <span className="text-[11px] font-mono text-ui-muted">
             {calls.length} calls
           </span>
         </div>
@@ -124,48 +122,48 @@ export const CallLogPanel: React.FC<CallLogPanelProps> = ({
             activeDates={activeDates}
           />
         ) : (
-          <div className="flex items-center justify-between px-2.5 py-1 bg-nvr-bg border border-nvr-border rounded-inputs text-xs font-mono text-nvr-text">
+          <div className="flex items-center justify-between px-2.5 py-1 bg-ui-bg border border-ui-border rounded-inputs text-xs font-mono text-ui-text">
             <span className="flex items-center gap-1.5">
-              <Calendar className="w-3.5 h-3.5 text-nvr-accent" />
+              <Calendar className="w-3.5 h-3.5 text-ui-accent" />
               <span>{currentDate}</span>
             </span>
-            <span className="text-nvr-muted text-[10px]">{calls.length} logs</span>
+            <span className="text-ui-muted text-[10px]">{calls.length} logs</span>
           </div>
         )}
 
         {onSearchChange && (
           <div className="flex items-center gap-1.5">
             <div className="relative flex-1">
-              <Search className="w-3.5 h-3.5 text-nvr-muted absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-3.5 h-3.5 text-ui-muted absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="search"
                 value={searchQuery ?? ''}
                 onChange={(e) => onSearchChange(e.target.value)}
                 placeholder="Filter freq or notes..."
                 aria-label="Search call log"
-                className="w-full bg-nvr-bg border border-nvr-border focus:border-nvr-accent rounded-inputs pl-7 pr-2 py-1 text-[11px] text-nvr-text placeholder:text-nvr-muted outline-none"
+                className="w-full bg-ui-bg border border-ui-border focus:border-ui-accent rounded-inputs pl-7 pr-2 py-1 text-[11px] text-ui-text placeholder:text-ui-muted outline-none"
               />
             </div>
           </div>
         )}
       </div>
 
-      {/* High-Density NVR Call List */}
+      {/* High-Density Call List */}
       <div
         tabIndex={0}
         aria-label="Call History List"
-        className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1.5 bg-nvr-bg/50 focus:outline-none"
+        className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1.5 bg-ui-bg/50 focus:outline-none"
       >
         {isLoading ? (
-          <div className="flex flex-col items-center justify-center h-48 text-nvr-muted gap-2">
-            <div className="w-4 h-4 border-2 border-nvr-accent border-t-transparent rounded-full animate-spin" />
+          <div className="flex flex-col items-center justify-center h-48 text-ui-muted gap-2">
+            <div className="w-4 h-4 border-2 border-ui-accent border-t-transparent rounded-full animate-spin" />
             <span className="text-xs font-mono">Loading call history...</span>
           </div>
         ) : calls.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-48 text-nvr-muted text-center px-4">
-            <Radio className="w-7 h-7 text-nvr-border mb-2" />
-            <p className="text-xs font-medium text-nvr-text">No transmissions found</p>
-            <p className="text-[11px] text-nvr-muted mt-1">
+          <div className="flex flex-col items-center justify-center h-48 text-ui-muted text-center px-4">
+            <Radio className="w-7 h-7 text-ui-border mb-2" />
+            <p className="text-xs font-medium text-ui-text">No transmissions found</p>
+            <p className="text-[11px] text-ui-muted mt-1">
               No radio activity recorded for this period.
             </p>
           </div>
@@ -185,18 +183,18 @@ export const CallLogPanel: React.FC<CallLogPanelProps> = ({
                 onClick={() => onSelectCall?.(call.id)}
                 className={`p-2 rounded-inputs border transition-colors cursor-pointer ${
                   isPlaying
-                    ? 'bg-nvr-accent/15 border-nvr-accent'
+                    ? 'bg-ui-accent/15 border-ui-accent'
                     : isSelected
-                    ? 'bg-nvr-elevated border-nvr-accent/60'
-                    : 'bg-nvr-surface border-nvr-border hover:border-nvr-accent/50'
+                    ? 'bg-ui-elevated border-ui-accent/60'
+                    : 'bg-ui-surface border-ui-border hover:border-ui-accent/50'
                 }`}
               >
                 {/* Top Row: Time, Duration & Actions */}
                 <div className="flex items-center justify-between mb-1">
-                  <div className="flex items-center gap-1.5 font-mono text-xs font-medium text-nvr-text">
-                    <Clock className="w-3 h-3 text-nvr-accent" />
+                  <div className="flex items-center gap-1.5 font-mono text-xs font-medium text-ui-text">
+                    <Clock className="w-3 h-3 text-ui-accent" />
                     <span>{timeStr}</span>
-                    <span className="text-[11px] text-nvr-muted">({duration}s)</span>
+                    <span className="text-[11px] text-ui-muted">({duration}s)</span>
                   </div>
 
                   <div className="flex items-center gap-0.5">
@@ -209,7 +207,7 @@ export const CallLogPanel: React.FC<CallLogPanelProps> = ({
                         }}
                         aria-label="Stop Call"
                         title="Stop Playback"
-                        className="p-1 rounded transition-colors cursor-pointer bg-nvr-rec text-white hover:opacity-90"
+                        className="p-1 rounded transition-colors cursor-pointer bg-ui-rec text-white hover:opacity-90"
                       >
                         <Square className="w-3.5 h-3.5 fill-current" />
                       </button>
@@ -222,7 +220,7 @@ export const CallLogPanel: React.FC<CallLogPanelProps> = ({
                         }}
                         aria-label="Play Call"
                         title="Quick Play"
-                        className="p-1 rounded transition-colors cursor-pointer hover:bg-nvr-elevated text-nvr-muted hover:text-nvr-accent"
+                        className="p-1 rounded transition-colors cursor-pointer hover:bg-ui-elevated text-ui-muted hover:text-ui-accent"
                       >
                         <Play className="w-3.5 h-3.5 fill-current" />
                       </button>
@@ -236,7 +234,7 @@ export const CallLogPanel: React.FC<CallLogPanelProps> = ({
                       }}
                       aria-label="Download Call"
                       title="Download Audio File"
-                      className="p-1 rounded hover:bg-nvr-elevated text-nvr-muted hover:text-nvr-text transition-colors cursor-pointer"
+                      className="p-1 rounded hover:bg-ui-elevated text-ui-muted hover:text-ui-text transition-colors cursor-pointer"
                     >
                       <Download className="w-3.5 h-3.5" />
                     </button>
@@ -244,10 +242,10 @@ export const CallLogPanel: React.FC<CallLogPanelProps> = ({
                 </div>
 
                 {/* Bottom Row: Frequency, Modulation & RSSI */}
-                <div className="flex items-center justify-between text-[11px] font-mono text-nvr-muted">
+                <div className="flex items-center justify-between text-[11px] font-mono text-ui-muted">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-nvr-text">{freqStr}</span>
-                    <span className="px-1 py-0.2 bg-nvr-elevated border border-nvr-border rounded text-[10px] text-nvr-accent">
+                    <span className="text-ui-text">{freqStr}</span>
+                    <span className="px-1 py-0.2 bg-ui-elevated border border-ui-border rounded text-[10px] text-ui-accent">
                       {mod}
                     </span>
                   </div>
@@ -256,10 +254,10 @@ export const CallLogPanel: React.FC<CallLogPanelProps> = ({
                     <span
                       className={
                         Number(peakRssi) > -35
-                          ? 'text-nvr-ok font-medium'
+                          ? 'text-ui-ok font-medium'
                           : Number(peakRssi) > -50
-                          ? 'text-nvr-text'
-                          : 'text-nvr-muted'
+                          ? 'text-ui-text'
+                          : 'text-ui-muted'
                       }
                     >
                       {peakRssi} dBFS
@@ -268,7 +266,7 @@ export const CallLogPanel: React.FC<CallLogPanelProps> = ({
                 </div>
 
                 {call.notes && (
-                  <div className="mt-1 pt-1 border-t border-nvr-border/60 text-[11px] font-sans text-nvr-muted truncate">
+                  <div className="mt-1 pt-1 border-t border-ui-border/60 text-[11px] font-sans text-ui-muted truncate">
                     {call.notes}
                   </div>
                 )}

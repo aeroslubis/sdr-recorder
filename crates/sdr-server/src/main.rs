@@ -1,4 +1,4 @@
-//! CLI entry point for the SDR-Recorder NVR v2 Axum server.
+//! CLI entry point for the SDR-Recorder v2 Axum server.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -17,7 +17,7 @@ use sdr_server::state::AppState;
 use tracing_subscriber::EnvFilter;
 
 #[derive(Debug, Parser)]
-#[command(name = "sdr-recorder", about = "SDR-Recorder NVR v2 Server")]
+#[command(name = "sdr-recorder", about = "SDR-Recorder v2 Server")]
 struct Cli {
     /// Host IP address to bind (defaults to SDR_HOST env or 0.0.0.0).
     #[arg(long)]
@@ -81,7 +81,7 @@ async fn main() -> anyhow::Result<()> {
     let state = AppState::new(config, false, Arc::clone(&engine) as _);
     let router = build_router(state);
 
-    tracing::info!(%addr, "starting SDR-Recorder NVR v2 server");
+    tracing::info!(%addr, "starting SDR-Recorder v2 server");
     let listener = tokio::net::TcpListener::bind(addr).await?;
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown_signal())

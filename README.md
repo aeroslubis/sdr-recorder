@@ -1,10 +1,10 @@
-# SDR-Recorder NVR v2
+# SDR-Recorder v2
 
 <p align="center">
   <img src="docs/assets/logo.svg" alt="SDR-Recorder Logo" width="140" />
 </p>
 
-Single-binary **Rust + React** 24/7 radio monitoring and recording NVR for RTL-SDR (`Airband` & `VHF/UHF`). Captures wideband IQ continuously, demodulates and records up to 3 sub-channels concurrently with squelch pre-roll, and serves an embedded Web UI for live audio, RF waterfall monitoring, and 24-hour timeline playback.
+Single-binary **Rust + React** 24/7 radio monitoring and recording system for RTL-SDR (`Airband` & `VHF/UHF`). Captures wideband IQ continuously, demodulates and records up to 3 sub-channels concurrently with squelch pre-roll, and serves an embedded Web UI for live audio, RF waterfall monitoring, and 24-hour timeline playback.
 
 ---
 
@@ -14,7 +14,7 @@ Single-binary **Rust + React** 24/7 radio monitoring and recording NVR for RTL-S
 - **Wideband DSP Engine (`crates/sdr-core`):** Streams `2.048 MSPS` (default) from `rtl_sdr` and feeds:
   - **1–3 Concurrent Sub-Channels (`AM`, `NFM`, `WFM`, `USB`, `LSB`):** Independent NCO frequency shifting, CIC-3 + polyphase FIR decimation, hybrid squelch, pre-roll ring buffer, and auto-focus to the active speaking channel.
   - **RF Waterfall:** 4-term Blackman-Harris FFT (`4096–65536`), server-side zoom slicing (`1x–16x`), `zstd` frame compression, percentile auto-range, ADC clipping detection, and automatic FFT sleep when no WebUI client is connected.
-- **Archiving & Retention:** Pure-Rust `wav` / `flac` (`hound`, `flacenc`) plus optional `opus` / `mp3` via `ffmpeg`. Hourly background retention purges expired unstarred calls while permanently protecting starred recordings (`is_starred = 1`).
+- **Archiving & Retention:** Pure-Rust `wav` / `flac` (`hound`, `flacenc`) plus optional `opus` / `mp3` via `ffmpeg`. Hourly background retention purges expired calls and enforces the disk quota.
 
 ---
 
@@ -115,7 +115,7 @@ Copy `target/release/sdr-recorder` (and `.env` if used) to `/opt/sdr-recorder`:
 
 ```ini
 [Unit]
-Description=SDR-Recorder NVR v2
+Description=SDR-Recorder v2
 After=network.target
 
 [Service]

@@ -124,7 +124,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     const width = canvas.width;
     const height = canvas.height;
 
-    // Theme-aligned NVR palette colors
+    // Theme-aligned palette colors
     const bgCanvas = isLight ? '#f1f5f9' : '#0b0f14';
     const rulerBg = isLight ? '#ffffff' : '#121820';
     const borderCol = isLight ? '#cbd5e1' : '#263242';
@@ -450,32 +450,32 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   return (
     <div
       ref={containerRef}
-      className={`bg-nvr-surface border-b border-nvr-border p-2.5 flex flex-col gap-2 select-none relative overscroll-contain ${className}`}
+      className={`bg-ui-surface border-b border-ui-border p-2.5 flex flex-col gap-2 select-none relative overscroll-contain ${className}`}
       aria-label="24-Hour Timeline Scrubber"
     >
       {/* Top Header & Zoom Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         {/* Date & Current Playhead readout */}
         <div className="flex items-center gap-2.5 font-mono">
-          <div className="flex items-center gap-1.5 text-nvr-text bg-nvr-bg border border-nvr-border px-2 py-1 rounded-inputs">
-            <Calendar className="w-3.5 h-3.5 text-nvr-accent" />
+          <div className="flex items-center gap-1.5 text-ui-text bg-ui-bg border border-ui-border px-2 py-1 rounded-inputs">
+            <Calendar className="w-3.5 h-3.5 text-ui-accent" />
             <span className="font-semibold">{date}</span>
           </div>
-          <div className="text-nvr-muted">
-            Playhead: <span className="text-nvr-accent font-bold">{formatMsToTime(currentTimeMs)}</span>
+          <div className="text-ui-muted">
+            Playhead: <span className="text-ui-accent font-bold">{formatMsToTime(currentTimeMs)}</span>
           </div>
         </div>
 
         {/* Zoom Presets & Pan Step */}
         <div className="flex items-center gap-2">
           {/* Pan Step */}
-          <div className="flex items-center bg-nvr-bg border border-nvr-border rounded-inputs">
+          <div className="flex items-center bg-ui-bg border border-ui-border rounded-inputs">
             <button
               type="button"
               onClick={() => handlePan(-0.25)}
               aria-label="Pan Left"
               title="Pan left 25%"
-              className="p-1.5 text-nvr-muted hover:text-nvr-text transition-colors cursor-pointer"
+              className="p-1.5 text-ui-muted hover:text-ui-text transition-colors cursor-pointer"
             >
               <ChevronLeft className="w-3.5 h-3.5" />
             </button>
@@ -484,14 +484,14 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
               onClick={() => handlePan(0.25)}
               aria-label="Pan Right"
               title="Pan right 25%"
-              className="p-1.5 text-nvr-muted hover:text-nvr-text transition-colors cursor-pointer"
+              className="p-1.5 text-ui-muted hover:text-ui-text transition-colors cursor-pointer"
             >
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
           {/* Preset Buttons */}
-          <div className="flex items-center bg-nvr-bg border border-nvr-border rounded-inputs p-0.5">
+          <div className="flex items-center bg-ui-bg border border-ui-border rounded-inputs p-0.5">
             {(['24h', '6h', '1h', '15m'] as ZoomPreset[]).map((preset) => {
               const isSelected = activePreset === preset;
               return (
@@ -501,8 +501,8 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
                   onClick={() => setZoomPreset(preset)}
                   className={`px-2 py-0.5 rounded text-[11px] font-mono transition-colors cursor-pointer ${
                     isSelected
-                      ? 'bg-nvr-accent text-white font-semibold'
-                      : 'text-nvr-muted hover:text-nvr-text'
+                      ? 'bg-ui-accent text-white font-semibold'
+                      : 'text-ui-muted hover:text-ui-text'
                   }`}
                 >
                   {preset}
@@ -512,7 +512,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
           </div>
 
           {/* Quick Zoom Buttons */}
-          <div className="flex items-center gap-1 text-nvr-muted">
+          <div className="flex items-center gap-1 text-ui-muted">
             <button
               type="button"
               onClick={() => {
@@ -524,7 +524,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
               }}
               title="Zoom In"
               aria-label="Zoom In"
-              className="p-1.5 bg-nvr-bg border border-nvr-border hover:border-nvr-accent rounded-inputs text-nvr-muted hover:text-nvr-text cursor-pointer"
+              className="p-1.5 bg-ui-bg border border-ui-border hover:border-ui-accent rounded-inputs text-ui-muted hover:text-ui-text cursor-pointer"
             >
               <ZoomIn className="w-3.5 h-3.5" />
             </button>
@@ -539,7 +539,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
               }}
               title="Zoom Out"
               aria-label="Zoom Out"
-              className="p-1.5 bg-nvr-bg border border-nvr-border hover:border-nvr-accent rounded-inputs text-nvr-muted hover:text-nvr-text cursor-pointer"
+              className="p-1.5 bg-ui-bg border border-ui-border hover:border-ui-accent rounded-inputs text-ui-muted hover:text-ui-text cursor-pointer"
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
@@ -548,7 +548,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       </div>
 
       {/* Canvas Area with live tooltip */}
-      <div className="relative rounded-none overflow-hidden border border-nvr-border bg-nvr-bg">
+      <div className="relative rounded-none overflow-hidden border border-ui-border bg-ui-bg">
         <canvas
           ref={canvasRef}
           data-testid="timeline-canvas"
@@ -562,16 +562,16 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
         {/* Live Timestamp Hover Tooltip */}
         {hoverState && (
           <div
-            className="pointer-events-none absolute top-1 z-20 px-2 py-1 rounded bg-nvr-surface/95 border border-nvr-border text-[11px] font-mono text-nvr-text shadow-sm flex items-center gap-2"
+            className="pointer-events-none absolute top-1 z-20 px-2 py-1 rounded bg-ui-surface/95 border border-ui-border text-[11px] font-mono text-ui-text shadow-sm flex items-center gap-2"
             style={{
               left: `${Math.max(10, Math.min((canvasRef.current?.width || 800) - 160, hoverState.x - 70))}px`,
             }}
           >
-            <span className="text-nvr-accent font-semibold">
+            <span className="text-ui-accent font-semibold">
               {formatMsToTime(hoverState.timeMs)}
             </span>
             {hoverState.hoveredTransmission && (
-              <span className="text-nvr-muted border-l border-nvr-border pl-1.5 text-[10px]">
+              <span className="text-ui-muted border-l border-ui-border pl-1.5 text-[10px]">
                 {formatDurationSec(hoverState.hoveredTransmission.duration_sec ?? 0)} ·{' '}
                 {hoverState.hoveredTransmission.peak_rssi?.toFixed(1)}dB
               </span>
@@ -581,14 +581,14 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       </div>
 
       {/* Legend & transmission count */}
-      <div className="flex items-center justify-between text-[11px] text-nvr-muted px-1">
+      <div className="flex items-center justify-between text-[11px] text-ui-muted px-1">
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-1.5">
-            <div className="w-2.5 h-2.5 bg-nvr-accent rounded-sm" />
+            <div className="w-2.5 h-2.5 bg-ui-accent rounded-sm" />
             <span>Recorded Transmissions</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <div className="w-2.5 h-0.5 bg-nvr-rec rounded-sm" />
+            <div className="w-2.5 h-0.5 bg-ui-rec rounded-sm" />
             <span>Playhead</span>
           </div>
         </div>

@@ -1,4 +1,4 @@
-//! Star-protected age retention and FIFO disk-quota eviction engine.
+//! Age retention and FIFO disk-quota eviction engine.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -44,7 +44,7 @@ struct CandidateRow {
     file_size_bytes: u64,
 }
 
-/// Enforce retention policy and disk usage quota, strictly preserving `is_starred = 1` rows/files.
+/// Enforce retention policy and disk usage quota.
 pub fn run_retention_purge(
     conn: &Connection,
     storage_dir: &Path,
@@ -78,9 +78,9 @@ pub fn run_retention_purge_with_usage(
     let mut summary = PurgeSummary::default();
     let cutoff = Utc::now() - Duration::days(retention_days.max(0));
 
-    // 1. Purge expired unstarred transmissions (never touch is_starred = 1).
-    let unstarred = query_unstarred_candidates(conn, false)?;
-    for row in unstarred {
+    // 1. Purge expired transmissions.
+    let expired = query_candidates(conn, false)?;
+    for row in expired {
         if parse_db_timestamp(&row.start_time) < cutoff {
             let before_changes = conn.total_changes();
             let freed = delete_transmission_and_file(conn, storage_dir, &row)?;
@@ -92,14 +92,14 @@ pub fn run_retention_purge_with_usage(
         }
     }
 
-    // 2. Enforce FIFO disk-quota eviction for remaining unstarred transmissions.
+    // 2. Enforce FIFO disk-quota eviction for remaining transmissions.
     let initial_usage = disk_usage_override.or_else(|| query_filesystem_usage(storage_dir));
     if let Some(usage) = initial_usage {
         let max_percent = f64::from(max_disk_usage_percent);
         let mut current_percent = usage.used_percent();
 
         if current_percent > max_percent {
-            let mut fifo_candidates = query_unstarred_candidates(conn, true)?;
+            let mut fifo_candidates = query_candidates(conn, true)?;
             fifo_candidates.sort_by_cached_key(|r| (parse_db_timestamp(&r.start_time), r.id));
             let mut quota_freed = 0u64;
             let mut deleted_since_df = 0usize;
@@ -153,19 +153,14 @@ pub fn run_retention_purge_with_usage(
     Ok(summary)
 }
 
-fn query_unstarred_candidates(
-    conn: &Connection,
-    fifo_order: bool,
-) -> anyhow::Result<Vec<CandidateRow>> {
+fn query_candidates(conn: &Connection, fifo_order: bool) -> anyhow::Result<Vec<CandidateRow>> {
     let sql = if fifo_order {
         "SELECT id, start_time, file_path, file_size_bytes
          FROM transmissions
-         WHERE is_starred = 0
          ORDER BY start_time ASC, id ASC"
     } else {
         "SELECT id, start_time, file_path, file_size_bytes
-         FROM transmissions
-         WHERE is_starred = 0"
+         FROM transmissions"
     };
 
     let mut stmt = conn
@@ -181,10 +176,10 @@ fn query_unstarred_candidates(
                 file_size_bytes: u64::try_from(raw_size).unwrap_or(0),
             })
         })
-        .context("failed to query unstarred retention candidates")?;
+        .context("failed to query retention candidates")?;
 
     rows.collect::<Result<Vec<_>, _>>()
-        .context("failed to decode unstarred retention candidates")
+        .context("failed to decode retention candidates")
 }
 
 fn delete_transmission_and_file(
@@ -212,7 +207,7 @@ fn delete_transmission_and_file(
     }
 
     conn.execute(
-        "DELETE FROM transmissions WHERE id = ?1 AND is_starred = 0",
+        "DELETE FROM transmissions WHERE id = ?1",
         params![row.id],
     )
     .with_context(|| format!("failed to delete transmission id={}", row.id))?;

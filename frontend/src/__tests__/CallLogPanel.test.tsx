@@ -8,7 +8,6 @@ const sampleCalls = [
     durationSec: 4.2,
     frequencyHz: 118200000,
     peakRssi: -34,
-    isStarred: true,
     notes: 'Tower inbound clearance',
   },
   {
@@ -17,7 +16,6 @@ const sampleCalls = [
     durationSec: 7.8,
     frequencyHz: 119100000,
     peakRssi: -28,
-    isStarred: false,
     notes: 'Approach contact',
   },
   {
@@ -26,7 +24,6 @@ const sampleCalls = [
     durationSec: 2.1,
     frequencyHz: 118200000,
     peakRssi: -45,
-    isStarred: false,
     notes: 'Ground taxi report',
   },
 ];
@@ -42,12 +39,11 @@ describe('CallLogPanel Component', () => {
       />
     );
 
-    // Initial render displays all calls, without Star or Delete buttons
+    // Initial render displays all calls without Delete buttons
     expect(screen.getByText(/14:32:10/i)).toBeInTheDocument();
     expect(screen.getByText(/14:28:45/i)).toBeInTheDocument();
     expect(screen.getByText(/14:15:00/i)).toBeInTheDocument();
     expect(screen.getByText(/3 calls/i)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /star/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /delete/i })).not.toBeInTheDocument();
   });
 

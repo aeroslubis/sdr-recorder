@@ -1,4 +1,4 @@
-//! Environment and runtime configuration for SDR-Recorder NVR.
+//! Environment and runtime configuration for SDR-Recorder.
 
 use std::env;
 use std::path::PathBuf;
@@ -50,7 +50,7 @@ impl Default for AppConfig {
             sdr_port: 8000,
             http_access_log: false,
             strict_requirements: false,
-            jwt_secret: "sdr-recorder-nvr-default-secret-key-change-in-production".to_string(),
+            jwt_secret: "sdr-recorder-default-secret-key-change-in-production".to_string(),
             jwt_algorithm: "HS256".to_string(),
             jwt_expiration_hours: 24,
             jwt_remember_expiration_days: 30,

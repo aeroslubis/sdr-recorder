@@ -18,7 +18,7 @@ export const BrandIcon: React.FC<BrandIconProps> = ({ className = 'w-5 h-5' }) =
       aria-hidden="true"
       className={className}
     >
-      {/* Top-right NVR REC indicator */}
+      {/* Top-right REC indicator */}
       <circle cx="51.5" cy="12.5" r="4.5" fill="#ef4444" />
       {/* RF wave arcs */}
       <path

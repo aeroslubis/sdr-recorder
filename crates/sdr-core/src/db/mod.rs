@@ -63,14 +63,12 @@ CREATE TABLE IF NOT EXISTS transmissions (
     peak_rssi_dbfs REAL NOT NULL,
     file_path TEXT NOT NULL,
     file_size_bytes INTEGER NOT NULL,
-    is_starred INTEGER DEFAULT 0,
     notes TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_transmissions_start ON transmissions(start_time);
 CREATE INDEX IF NOT EXISTS idx_transmissions_freq ON transmissions(frequency_hz);
-CREATE INDEX IF NOT EXISTS idx_transmissions_starred ON transmissions(is_starred);
 
 CREATE TABLE IF NOT EXISTS system_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -155,6 +153,7 @@ pub fn init_db(db_path: &Path, cfg: &AppConfig) -> anyhow::Result<()> {
 
     ensure_columns(&conn, "presets", PRESETS_COLUMN_MIGRATIONS)?;
     ensure_columns(&conn, "system_settings", SYSTEM_SETTINGS_COLUMN_MIGRATIONS)?;
+    drop_legacy_starred_column(&conn)?;
 
     let tx = conn
         .transaction()
@@ -336,6 +335,30 @@ fn ensure_columns(
             conn.execute(&alter_sql, [])
                 .with_context(|| format!("failed to add column {col_name} to table {table}"))?;
         }
+    }
+    Ok(())
+}
+
+/// Drop the legacy `is_starred` column and its index from upgraded databases.
+fn drop_legacy_starred_column(conn: &Connection) -> anyhow::Result<()> {
+    conn.execute_batch("DROP INDEX IF EXISTS idx_transmissions_starred;")
+        .context("failed to drop legacy starred index")?;
+
+    let existing: HashSet<String> = {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(transmissions)")
+            .context("failed to inspect transmissions schema")?;
+        let columns = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .context("failed to query transmissions columns")?
+            .collect::<Result<HashSet<_>, _>>()
+            .context("failed to read transmissions column metadata")?;
+        columns
+    };
+
+    if existing.contains("is_starred") {
+        conn.execute("ALTER TABLE transmissions DROP COLUMN is_starred", [])
+            .context("failed to drop legacy is_starred column")?;
     }
     Ok(())
 }

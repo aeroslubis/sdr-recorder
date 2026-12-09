@@ -86,7 +86,6 @@ fn test_save_wav_and_flac_pure_rust_with_peak_normalization() {
 
     let wav_meta = fs::metadata(&expected_wav_path).expect("wav metadata");
     assert_eq!(wav_rec.file_size_bytes, wav_meta.len());
-    assert_eq!(wav_rec.is_starred, 0);
 
     let mut reader = hound::WavReader::open(&expected_wav_path).expect("open saved WAV");
     assert_eq!(reader.spec().channels, 1);
@@ -180,25 +179,23 @@ fn test_missing_ffmpeg_falls_back_to_wav() {
 }
 
 #[test]
-fn test_retention_never_deletes_starred_recordings() {
+fn test_retention_deletes_expired_recordings_and_keeps_recent() {
     let tmp = TempDir::new().expect("temp dir");
     let conn = setup_test_db(&tmp, "UTC");
 
     let old_day_dir = tmp.path().join("recordings").join("2026-11-01");
     fs::create_dir_all(&old_day_dir).expect("create old day dir");
 
-    let unstarred_old_file = old_day_dir.join("ch_118200000_old_unstarred.wav");
-    let starred_old_file = old_day_dir.join("ch_118200000_old_starred.wav");
-    let recent_unstarred_file = tmp
+    let expired_file = old_day_dir.join("ch_118200000_old.wav");
+    let recent_file = tmp
         .path()
         .join("recordings")
         .join("2026-12-02")
         .join("ch_118200000_recent.wav");
-    fs::create_dir_all(recent_unstarred_file.parent().unwrap()).expect("create recent dir");
+    fs::create_dir_all(recent_file.parent().unwrap()).expect("create recent dir");
 
-    fs::write(&unstarred_old_file, vec![1u8; 512]).expect("write unstarred old");
-    fs::write(&starred_old_file, vec![2u8; 512]).expect("write starred old");
-    fs::write(&recent_unstarred_file, vec![3u8; 512]).expect("write recent");
+    fs::write(&expired_file, vec![1u8; 512]).expect("write expired");
+    fs::write(&recent_file, vec![3u8; 512]).expect("write recent");
 
     let old_start = (Utc::now() - Duration::days(30)).to_rfc3339();
     let old_end = (Utc::now() - Duration::days(30) + Duration::seconds(2)).to_rfc3339();
@@ -208,63 +205,39 @@ fn test_retention_never_deletes_starred_recordings() {
     conn.execute(
         "INSERT INTO transmissions (
             start_time, end_time, duration_sec, frequency_hz, modulation,
-            peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
-         ) VALUES (?1, ?2, 2.0, 118200000, 'AM', -30.0, ?3, 512, 0, NULL)",
-        params![old_start, old_end, unstarred_old_file.to_string_lossy()],
+            peak_rssi_dbfs, file_path, file_size_bytes, notes
+         ) VALUES (?1, ?2, 2.0, 118200000, 'AM', -30.0, ?3, 512, NULL)",
+        params![old_start, old_end, expired_file.to_string_lossy()],
     )
-    .expect("insert expired unstarred");
+    .expect("insert expired");
 
     conn.execute(
         "INSERT INTO transmissions (
             start_time, end_time, duration_sec, frequency_hz, modulation,
-            peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
-         ) VALUES (?1, ?2, 2.0, 118200000, 'AM', -30.0, ?3, 512, 1, 'keep forever')",
-        params![old_start, old_end, starred_old_file.to_string_lossy()],
+            peak_rssi_dbfs, file_path, file_size_bytes, notes
+         ) VALUES (?1, ?2, 2.0, 118200000, 'AM', -30.0, ?3, 512, NULL)",
+        params![recent_start, recent_end, recent_file.to_string_lossy()],
     )
-    .expect("insert expired starred");
-
-    conn.execute(
-        "INSERT INTO transmissions (
-            start_time, end_time, duration_sec, frequency_hz, modulation,
-            peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
-         ) VALUES (?1, ?2, 2.0, 118200000, 'AM', -30.0, ?3, 512, 0, NULL)",
-        params![
-            recent_start,
-            recent_end,
-            recent_unstarred_file.to_string_lossy()
-        ],
-    )
-    .expect("insert recent unstarred");
+    .expect("insert recent");
 
     let summary = run_retention_purge(&conn, tmp.path(), 14, 90).expect("run retention purge");
     assert_eq!(summary.deleted_by_age, 1);
     assert_eq!(summary.total_deleted, 1);
 
-    assert!(
-        !unstarred_old_file.exists(),
-        "expired unstarred file must be deleted"
-    );
-    assert!(
-        starred_old_file.exists(),
-        "expired starred file MUST remain intact"
-    );
-    assert!(
-        recent_unstarred_file.exists(),
-        "recent unstarred file must remain intact"
-    );
+    assert!(!expired_file.exists(), "expired file must be deleted");
+    assert!(recent_file.exists(), "recent file must remain intact");
 
-    let remaining: Vec<(i32, String)> = {
+    let remaining: Vec<String> = {
         let mut stmt = conn
-            .prepare("SELECT is_starred, file_path FROM transmissions ORDER BY id ASC")
+            .prepare("SELECT file_path FROM transmissions ORDER BY id ASC")
             .expect("prepare");
-        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        stmt.query_map([], |r| r.get(0))
             .expect("query")
             .collect::<Result<Vec<_>, _>>()
             .expect("collect")
     };
-    assert_eq!(remaining.len(), 2);
-    assert_eq!(remaining[0].0, 1);
-    assert_eq!(remaining[1].0, 0);
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0], recent_file.to_string_lossy());
 }
 
 #[test]
@@ -291,40 +264,40 @@ fn test_timezone_resolution_and_local_date_paths() {
 }
 
 #[test]
-fn test_retention_fifo_disk_quota_eviction_preserves_starred() {
+fn test_retention_fifo_disk_quota_eviction_oldest_first() {
     let tmp = TempDir::new().expect("temp dir");
     let conn = setup_test_db(&tmp, "UTC");
     let rec_dir = tmp.path().join("recordings").join("2026-12-01");
     fs::create_dir_all(&rec_dir).expect("create dir");
 
-    let starred_file = rec_dir.join("starred.wav");
-    let oldest_unstarred = rec_dir.join("unstarred_1.wav");
-    let newer_unstarred = rec_dir.join("unstarred_2.wav");
+    let oldest_file = rec_dir.join("oldest.wav");
+    let middle_file = rec_dir.join("middle.wav");
+    let newest_file = rec_dir.join("newest.wav");
 
-    fs::write(&starred_file, vec![1u8; 2_000]).expect("write starred");
-    fs::write(&oldest_unstarred, vec![2u8; 1_000]).expect("write unstarred 1");
-    fs::write(&newer_unstarred, vec![3u8; 1_000]).expect("write unstarred 2");
+    fs::write(&oldest_file, vec![1u8; 2_000]).expect("write oldest");
+    fs::write(&middle_file, vec![2u8; 1_000]).expect("write middle");
+    fs::write(&newest_file, vec![3u8; 1_000]).expect("write newest");
 
     let now = Utc::now();
-    for (days_ago, path, size, starred) in [
-        (5, &starred_file, 2_000_i64, 1),
-        (3, &oldest_unstarred, 1_000_i64, 0),
-        (1, &newer_unstarred, 1_000_i64, 0),
+    for (days_ago, path, size) in [
+        (5, &oldest_file, 2_000_i64),
+        (3, &middle_file, 1_000_i64),
+        (1, &newest_file, 1_000_i64),
     ] {
         let start = (now - Duration::days(days_ago)).to_rfc3339();
         let end = (now - Duration::days(days_ago) + Duration::seconds(1)).to_rfc3339();
         conn.execute(
             "INSERT INTO transmissions (
                 start_time, end_time, duration_sec, frequency_hz, modulation,
-                peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
-             ) VALUES (?1, ?2, 1.0, 118200000, 'AM', -30.0, ?3, ?4, ?5, NULL)",
-            params![start, end, path.to_string_lossy(), size, starred],
+                peak_rssi_dbfs, file_path, file_size_bytes, notes
+             ) VALUES (?1, ?2, 1.0, 118200000, 'AM', -30.0, ?3, ?4, NULL)",
+            params![start, end, path.to_string_lossy(), size],
         )
         .expect("insert row");
     }
 
-    // 9_500 / 10_000 = 95% > 80% max. Must free > 1_500 bytes -> deletes both 1_000B unstarred
-    // recordings in FIFO order while keeping the 5-day-old starred recording intact.
+    // 9_500 / 10_000 = 95% > 80% max. Must free > 1_500 bytes; evicting the oldest
+    // 2_000-byte recording in FIFO order brings usage down to 75%.
     let summary = run_retention_purge_with_usage(
         &conn,
         tmp.path(),
@@ -338,12 +311,12 @@ fn test_retention_fifo_disk_quota_eviction_preserves_starred() {
     .expect("run quota purge");
 
     assert_eq!(summary.deleted_by_age, 0);
-    assert_eq!(summary.deleted_by_quota, 2);
-    assert_eq!(summary.total_deleted, 2);
+    assert_eq!(summary.deleted_by_quota, 1);
+    assert_eq!(summary.total_deleted, 1);
     assert_eq!(summary.freed_bytes, 2_000);
-    assert!(starred_file.exists());
-    assert!(!oldest_unstarred.exists());
-    assert!(!newer_unstarred.exists());
+    assert!(!oldest_file.exists());
+    assert!(middle_file.exists());
+    assert!(newest_file.exists());
 }
 
 #[test]
@@ -468,8 +441,8 @@ fn test_retention_prunes_empty_date_dirs_only_and_preserves_logs_and_recordings_
     conn.execute(
         "INSERT INTO transmissions (
             start_time, end_time, duration_sec, frequency_hz, modulation,
-            peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
-         ) VALUES (?1, ?2, 1.0, 118200000, 'AM', -30.0, ?3, 256, 0, NULL)",
+            peak_rssi_dbfs, file_path, file_size_bytes, notes
+         ) VALUES (?1, ?2, 1.0, 118200000, 'AM', -30.0, ?3, 256, NULL)",
         params![old_start, old_end, expired_file.to_string_lossy()],
     )
     .expect("insert expired row");
@@ -511,10 +484,10 @@ fn test_retention_fifo_sorts_mixed_rfc3339_offsets_by_utc_and_handles_utf8_no_pa
     conn.execute(
         "INSERT INTO transmissions (
             start_time, end_time, duration_sec, frequency_hz, modulation,
-            peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
+            peak_rssi_dbfs, file_path, file_size_bytes, notes
          ) VALUES (
             '2026-12-01T15:00:00+00:00', '2026-12-01T15:00:02+00:00', 2.0,
-            118200000, 'AM', -30.0, ?1, 1000, 0, NULL
+            118200000, 'AM', -30.0, ?1, 1000, NULL
          )",
         params![newer_utc_file.to_string_lossy()],
     )
@@ -523,10 +496,10 @@ fn test_retention_fifo_sorts_mixed_rfc3339_offsets_by_utc_and_handles_utf8_no_pa
     conn.execute(
         "INSERT INTO transmissions (
             start_time, end_time, duration_sec, frequency_hz, modulation,
-            peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
+            peak_rssi_dbfs, file_path, file_size_bytes, notes
          ) VALUES (
             '2026-12-01T23:00:00+09:00', '2026-12-01T23:00:02+09:00', 2.0,
-            118200000, 'AM', -30.0, ?1, 1000, 0, NULL
+            118200000, 'AM', -30.0, ?1, 1000, NULL
          )",
         params![older_jst_file.to_string_lossy()],
     )
@@ -536,10 +509,10 @@ fn test_retention_fifo_sorts_mixed_rfc3339_offsets_by_utc_and_handles_utf8_no_pa
     conn.execute(
         "INSERT INTO transmissions (
             start_time, end_time, duration_sec, frequency_hz, modulation,
-            peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
+            peak_rssi_dbfs, file_path, file_size_bytes, notes
          ) VALUES (
             '2026-12-02 12:00:😀', '2026-12-02 12:00:02', 2.0,
-            118200000, 'AM', -30.0, ?1, 500, 0, NULL
+            118200000, 'AM', -30.0, ?1, 500, NULL
          )",
         params![malformed_utf8_file.to_string_lossy()],
     )
@@ -583,8 +556,8 @@ fn test_retention_preserves_db_row_and_zero_freed_on_remove_permission_denied() 
     conn.execute(
         "INSERT INTO transmissions (
             start_time, end_time, duration_sec, frequency_hz, modulation,
-            peak_rssi_dbfs, file_path, file_size_bytes, is_starred, notes
-         ) VALUES (?1, ?2, 1.0, 118200000, 'AM', -30.0, ?3, 1024, 0, NULL)",
+            peak_rssi_dbfs, file_path, file_size_bytes, notes
+         ) VALUES (?1, ?2, 1.0, 118200000, 'AM', -30.0, ?3, 1024, NULL)",
         params![old_start, old_end, locked_file.to_string_lossy()],
     )
     .expect("insert locked row");
