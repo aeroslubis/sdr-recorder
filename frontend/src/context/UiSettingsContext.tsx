@@ -20,7 +20,6 @@ export interface UiSettings {
   waterfallAutoRange: boolean;
   waterfallBrightness: number;
   waterfallContrast: number;
-  waterfallZoom: number;
   waterfallFps: number;
 
   // General Interface & Audio
@@ -38,7 +37,6 @@ export const DEFAULT_UI_SETTINGS: UiSettings = {
   waterfallAutoRange: true,
   waterfallBrightness: 0,
   waterfallContrast: 1.0,
-  waterfallZoom: 1,
   waterfallFps: 20,
 
   timeFormat: '24h',

@@ -1,15 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Activity,
-  RotateCcw,
-  SlidersHorizontal,
-  ZoomIn,
-} from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import { Activity } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
-import { useUiSettings, WaterfallColormap } from '../context/UiSettingsContext';
+import { useUiSettings } from '../context/UiSettingsContext';
 import type { ChannelTelemetry } from '../types/sdr';
 import {
-  WATERFALL_COLORMAPS,
   DecodedWaterfallFrame,
   applyWaterfallDisplayTransform,
   decodeWaterfallFrame,
@@ -23,22 +17,23 @@ export interface WaterfallMonitorProps {
   tunerCenterHz?: number;
   sampleRate?: number;
   channels?: ChannelTelemetry[];
-  focusedSlot?: number;
   hardwareConnected?: boolean;
-  adcOverload?: boolean;
   onViewportChange?: (startRatio: number, endRatio: number) => void;
   className?: string;
 }
 
 const MAX_HISTORY_ROWS = 2048;
 const RULER_HEIGHT_PX = 20;
-const ZOOM_LEVELS = [1, 2, 4, 8, 16] as const;
-const FPS_OPTIONS = [10, 20, 30] as const;
+// Automatic zoom never crops tighter than 1/8 of the sampled band.
+const MIN_VIEW_SPAN_RATIO = 1 / 8;
+// Breathing room on each side of the configured channel frequencies.
+const CHANNEL_EDGE_PADDING_RATIO = 1 / 24;
 
 /**
- * Strictly display-only NovaSDR RF Waterfall & Passband Canvas monitor.
- * Mouse/pointer interactions perform visual pan, zoom, and frequency cursor inspection only;
- * clicking or dragging never tunes the radio or activates a frequency.
+ * Display-only RF waterfall. The viewport automatically fits the configured
+ * channel frequencies and centers the span when several frequencies are active.
+ * There are no interactive controls, dragging, zoom buttons, cursor readouts, or
+ * overload badges.
  */
 export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
   frame = null,
@@ -46,15 +41,13 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
   tunerCenterHz,
   sampleRate,
   channels = [],
-  focusedSlot: _focusedSlot = 0,
   hardwareConnected = true,
-  adcOverload = false,
   onViewportChange,
   className = '',
 }) => {
   const { theme } = useTheme();
   const isLight = theme === 'light';
-  const { settings, updateSettings } = useUiSettings();
+  const { settings } = useUiSettings();
 
   const colormap = settings.waterfallColormap;
   const autoRange = settings.waterfallAutoRange;
@@ -62,10 +55,7 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
   const maxDb = settings.waterfallMaxDb;
   const brightness = settings.waterfallBrightness;
   const contrast = settings.waterfallContrast;
-  const zoom = Math.max(1, Math.min(16, settings.waterfallZoom || 1));
   const fps = settings.waterfallFps || 20;
-
-  const [cursorFreqHz, setCursorFreqHz] = useState<number | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -99,9 +89,53 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
   const effectiveSampleRate =
     sampleRate ?? activeDecodedFrame?.sampleRate ?? 2_048_000;
 
-  const visibleSpanRatio = 1 / zoom;
-  const visStartRatio = Math.max(0, 0.5 - visibleSpanRatio / 2);
-  const visEndRatio = Math.min(1, visStartRatio + visibleSpanRatio);
+  // Fit the visible band to all configured channel frequencies. A single channel
+  // gets a moderate zoom; multiple channels are framed together and centered.
+  const { start: viewStartRatio, end: viewEndRatio } = useMemo(() => {
+    const rate = effectiveSampleRate;
+    const center = effectiveCenterHz;
+    if (!Number.isFinite(rate) || rate <= 0 || !Number.isFinite(center) || center <= 0) {
+      return { start: 0, end: 1 };
+    }
+
+    const bandStart = center - rate / 2;
+    const bandEnd = center + rate / 2;
+    const freqs = channels
+      .map((ch) => ch.frequency_hz)
+      .filter(
+        (freq) =>
+          Number.isFinite(freq) && freq > 0 && freq >= bandStart && freq <= bandEnd
+      );
+
+    if (freqs.length === 0) {
+      return { start: 0, end: 1 };
+    }
+
+    const minFreq = Math.min(...freqs);
+    const maxFreq = Math.max(...freqs);
+    const focusCenter = (minFreq + maxFreq) / 2;
+    const padding = rate * CHANNEL_EDGE_PADDING_RATIO;
+    let span = Math.max(
+      maxFreq - minFreq + padding * 2,
+      rate * MIN_VIEW_SPAN_RATIO
+    );
+    span = Math.min(span, rate);
+
+    let start = (focusCenter - span / 2 - bandStart) / rate;
+    let end = start + span / rate;
+    if (start < 0) {
+      end += -start;
+      start = 0;
+    }
+    if (end > 1) {
+      start -= end - 1;
+      end = 1;
+    }
+
+    return { start: Math.max(0, start), end: Math.min(1, end) };
+  }, [channels, effectiveCenterHz, effectiveSampleRate]);
+
+  const isFullView = viewStartRatio <= 1e-6 && viewEndRatio >= 1 - 1e-6;
 
   const lastEmittedViewportRef = useRef<{ start: number; end: number } | null>(null);
   useEffect(() => {
@@ -109,14 +143,14 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
     const prev = lastEmittedViewportRef.current;
     if (
       prev &&
-      Math.abs(prev.start - visStartRatio) < 1e-6 &&
-      Math.abs(prev.end - visEndRatio) < 1e-6
+      Math.abs(prev.start - viewStartRatio) < 1e-6 &&
+      Math.abs(prev.end - viewEndRatio) < 1e-6
     ) {
       return;
     }
-    lastEmittedViewportRef.current = { start: visStartRatio, end: visEndRatio };
-    onViewportChange(visStartRatio, visEndRatio);
-  }, [visStartRatio, visEndRatio, onViewportChange]);
+    lastEmittedViewportRef.current = { start: viewStartRatio, end: viewEndRatio };
+    onViewportChange(viewStartRatio, viewEndRatio);
+  }, [viewStartRatio, viewEndRatio, onViewportChange]);
 
   // Append incoming frame to waterfall history & update middle-band percentile auto-range bounds
   useEffect(() => {
@@ -128,11 +162,12 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
       history.length = MAX_HISTORY_ROWS;
     }
 
-    // Estimate noise floor from central 85% of the band (20th percentile) to ignore
-    // RTL-SDR passband-edge filter roll-off that would otherwise raise noise into bright colors.
+    // Estimate noise floor from central 85% of a full-band frame (20th percentile)
+    // to ignore RTL-SDR passband-edge filter roll-off that would otherwise raise
+    // noise into bright colors.
     const { bins, minDb: fMin, maxDb: fMax } = activeDecodedFrame;
     const span = Math.max(1e-6, fMax - fMin);
-    const hasFullBandEdges = bins.length >= 16 && zoom <= 1;
+    const hasFullBandEdges = bins.length >= 16 && isFullView;
     const sampleStart = hasFullBandEdges ? Math.floor(bins.length * 0.075) : 0;
     const sampleEnd = hasFullBandEdges ? Math.ceil(bins.length * 0.925) : bins.length;
     const sampleCount = Math.max(1, sampleEnd - sampleStart);
@@ -164,7 +199,7 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
       min: prev.min * 0.7 + sampleMinDb * 0.3,
       max: prev.max * 0.7 + sampleMaxDb * 0.3,
     };
-  }, [activeDecodedFrame, zoom]);
+  }, [activeDecodedFrame, isFullView]);
 
   const drawWaterfall = useCallback(() => {
     const canvas = canvasRef.current;
@@ -186,8 +221,8 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
     ctx.fillRect(0, 0, width, height);
 
     const fullStartHz = effectiveCenterHz - effectiveSampleRate / 2;
-    const visStartHz = fullStartHz + visStartRatio * effectiveSampleRate;
-    const visEndHz = fullStartHz + visEndRatio * effectiveSampleRate;
+    const visStartHz = fullStartHz + viewStartRatio * effectiveSampleRate;
+    const visEndHz = fullStartHz + viewEndRatio * effectiveSampleRate;
     const visSpanHz = Math.max(1, visEndHz - visStartHz);
 
     // 1. Waterfall spectrogram rows below ruler
@@ -275,7 +310,7 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
       ctx.putImageData(imgData, 0, wfTop);
     }
 
-    // 2. Top Frequency Scale Ruler & Sub-Channel Passband Brackets
+    // 2. Top frequency scale ruler
     ctx.fillStyle = rulerBg;
     ctx.fillRect(0, 0, width, RULER_HEIGHT_PX);
     ctx.strokeStyle = borderCol;
@@ -307,8 +342,8 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
     }
   }, [
     isLight,
-    visStartRatio,
-    visEndRatio,
+    viewStartRatio,
+    viewEndRatio,
     effectiveCenterHz,
     effectiveSampleRate,
     colormap,
@@ -405,249 +440,22 @@ export const WaterfallMonitor: React.FC<WaterfallMonitorProps> = ({
     };
   }, []);
 
-  const computeFreqAtClientX = useCallback(
-    (clientX: number): number | null => {
-      const canvas = canvasRef.current;
-      if (!canvas) return null;
-      const rect = canvas.getBoundingClientRect();
-      if (rect.width <= 0) return null;
-      const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-      const visSpanRatio = 1 / zoom;
-      const visStart = Math.max(0, 0.5 - visSpanRatio / 2);
-      const normRatio = visStart + frac * visSpanRatio;
-      const fullStartHz = effectiveCenterHz - effectiveSampleRate / 2;
-      return fullStartHz + normRatio * effectiveSampleRate;
-    },
-    [zoom, effectiveCenterHz, effectiveSampleRate]
-  );
-
-  // Strictly display-only frequency cursor inspection (panning with mouse drag disabled)
-  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const freq = computeFreqAtClientX(e.clientX);
-    if (freq !== null) setCursorFreqHz(freq);
-  };
-
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
-    const currentIdx = ZOOM_LEVELS.indexOf(zoom as (typeof ZOOM_LEVELS)[number]);
-    const idx = currentIdx >= 0 ? currentIdx : 0;
-    const nextIdx =
-      e.deltaY < 0
-        ? Math.min(ZOOM_LEVELS.length - 1, idx + 1)
-        : Math.max(0, idx - 1);
-    updateSettings({ waterfallZoom: ZOOM_LEVELS[nextIdx] });
-  };
-
-  const handleResetView = () => {
-    updateSettings({ waterfallZoom: 1 });
-    setCursorFreqHz(null);
-  };
-
   return (
     <section
       className={`flex flex-col h-full min-h-0 bg-ui-surface border-b border-ui-border overflow-hidden select-none ${className}`}
       aria-label="RF Waterfall Monitor"
     >
-      {/* Compact Waterfall Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-ui-elevated border-b border-ui-border text-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold text-ui-text pr-1">
-            <Activity className="w-3.5 h-3.5 text-ui-accent" />
-            <span>RF WATERFALL</span>
-          </div>
-
-          {/* Center / Span Info Pill */}
-          <div className="px-2 py-0.5 rounded-pill bg-ui-surface border border-ui-border font-mono text-[11px] text-ui-muted">
-            CF {formatFreqMHz(effectiveCenterHz, 3)} MHz · Span {formatFreqMHz(effectiveSampleRate, 3)} MHz
-          </div>
-
-          {cursorFreqHz !== null && (
-            <div className="hidden xl:block px-2 py-0.5 rounded-pill bg-ui-surface border border-ui-border font-mono text-[11px] text-ui-text">
-              Cursor {formatFreqMHz(cursorFreqHz, 4)} MHz
-            </div>
-          )}
-
-          {adcOverload && hardwareConnected && (
-            <div
-              role="status"
-              className="px-2 py-0.5 rounded-pill bg-ui-rec/15 border border-ui-rec/50 font-mono text-[11px] font-semibold text-ui-rec"
-            >
-              ADC OVERLOAD — REDUCE RF GAIN
-            </div>
-          )}
-        </div>
-
-        {/* Display Controls (Colormap, Auto Range, Min/Max dB, Brightness/Contrast, Zoom, FPS) */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Colormap Selector */}
-          <label className="flex items-center gap-1 text-[11px] text-ui-muted">
-            <span className="hidden sm:inline">Map</span>
-            <select
-              aria-label="Waterfall colormap"
-              value={colormap}
-              onChange={(e) =>
-                updateSettings({ waterfallColormap: e.target.value as WaterfallColormap })
-              }
-              className="bg-ui-surface border border-ui-border rounded-inputs px-1.5 py-0.5 text-[11px] font-mono text-ui-text outline-none focus:border-ui-accent"
-            >
-              {WATERFALL_COLORMAPS.map((cmap) => (
-                <option key={cmap} value={cmap}>
-                  {cmap}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          {/* Auto Range Toggle */}
-          <button
-            type="button"
-            aria-pressed={autoRange}
-            onClick={() => updateSettings({ waterfallAutoRange: !autoRange })}
-            className={`px-2 py-0.5 rounded-buttons border text-[11px] font-mono transition-colors cursor-pointer ${
-              autoRange
-                ? 'bg-ui-accent/20 border-ui-accent text-ui-accent font-medium'
-                : 'bg-ui-surface border-ui-border text-ui-muted hover:text-ui-text'
-            }`}
-          >
-            Auto Range
-          </button>
-
-          {/* Min / Max dB */}
-          <div className="flex items-center gap-1 text-[11px] font-mono text-ui-muted">
-            <input
-              type="number"
-              aria-label="Minimum dB"
-              value={minDb}
-              min={-140}
-              max={maxDb - 5}
-              step={5}
-              disabled={autoRange}
-              onChange={(e) => {
-                const parsed = Number(e.target.value);
-                if (e.target.value !== '' && Number.isFinite(parsed)) {
-                  updateSettings({ waterfallMinDb: parsed });
-                }
-              }}
-              className="w-12 bg-ui-surface border border-ui-border rounded-inputs px-1 py-0.5 text-[11px] text-ui-text disabled:opacity-50 outline-none"
-              title="Min dB floor"
-            />
-            <span>/</span>
-            <input
-              type="number"
-              aria-label="Maximum dB"
-              value={maxDb}
-              min={minDb + 5}
-              max={0}
-              step={5}
-              disabled={autoRange}
-              onChange={(e) => {
-                const parsed = Number(e.target.value);
-                if (e.target.value !== '' && Number.isFinite(parsed)) {
-                  updateSettings({ waterfallMaxDb: parsed });
-                }
-              }}
-              className="w-12 bg-ui-surface border border-ui-border rounded-inputs px-1 py-0.5 text-[11px] text-ui-text disabled:opacity-50 outline-none"
-              title="Max dB ceiling"
-            />
-          </div>
-
-          {/* Brightness & Contrast */}
-          <div className="hidden lg:flex items-center gap-2 text-[11px] text-ui-muted">
-            <SlidersHorizontal className="w-3 h-3 text-ui-muted" />
-            <label className="flex items-center gap-1" title={`Brightness: ${brightness}`}>
-              <span>Brt</span>
-              <input
-                type="range"
-                aria-label="Waterfall brightness"
-                min={-40}
-                max={40}
-                step={2}
-                value={brightness}
-                onChange={(e) =>
-                  updateSettings({ waterfallBrightness: Number(e.target.value) })
-                }
-                className="w-14 accent-ui-accent cursor-pointer"
-              />
-            </label>
-            <label className="flex items-center gap-1" title={`Contrast: ${contrast.toFixed(1)}`}>
-              <span>Ctr</span>
-              <input
-                type="range"
-                aria-label="Waterfall contrast"
-                min={0.5}
-                max={2.5}
-                step={0.1}
-                value={contrast}
-                onChange={(e) =>
-                  updateSettings({ waterfallContrast: Number(e.target.value) })
-                }
-                className="w-14 accent-ui-accent cursor-pointer"
-              />
-            </label>
-          </div>
-
-          {/* Visual Zoom Buttons */}
-          <div className="flex items-center gap-0.5 bg-ui-surface border border-ui-border rounded-inputs p-0.5">
-            <ZoomIn className="w-3 h-3 text-ui-muted mx-1" />
-            {ZOOM_LEVELS.map((z) => (
-              <button
-                key={z}
-                type="button"
-                onClick={() => updateSettings({ waterfallZoom: z })}
-                className={`px-1.5 py-0.5 rounded text-[10px] font-mono transition-colors cursor-pointer ${
-                  zoom === z
-                    ? 'bg-ui-accent text-white font-semibold'
-                    : 'text-ui-muted hover:text-ui-text'
-                }`}
-              >
-                {z}x
-              </button>
-            ))}
-          </div>
-
-          {/* Reset View */}
-          <button
-            type="button"
-            aria-label="Reset view"
-            onClick={handleResetView}
-            className="flex items-center gap-1 px-2 py-0.5 rounded-buttons bg-ui-surface border border-ui-border text-[11px] font-mono text-ui-muted hover:text-ui-text transition-colors cursor-pointer"
-            title="Reset visual pan & zoom"
-          >
-            <RotateCcw className="w-3 h-3" />
-            <span>Reset View</span>
-          </button>
-
-          {/* FPS Selector */}
-          <label className="flex items-center gap-1 text-[11px] text-ui-muted">
-            <span>FPS</span>
-            <select
-              aria-label="Waterfall FPS"
-              value={fps}
-              onChange={(e) => updateSettings({ waterfallFps: Number(e.target.value) })}
-              className="bg-ui-surface border border-ui-border rounded-inputs px-1.5 py-0.5 text-[11px] font-mono text-ui-text outline-none focus:border-ui-accent"
-            >
-              {FPS_OPTIONS.map((opt) => (
-                <option key={opt} value={opt}>
-                  {opt}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
+      <div className="flex items-center gap-1.5 px-3 py-1.5 bg-ui-elevated border-b border-ui-border font-mono text-[11px] font-semibold text-ui-text shrink-0">
+        <Activity className="w-3.5 h-3.5 text-ui-accent" />
+        <h2 className="text-[11px] font-semibold">RF WATERFALL</h2>
       </div>
-
-      {/* Display-Only Waterfall Canvas Viewport */}
       <div ref={containerRef} className="relative flex-1 min-h-[180px] bg-ui-bg overflow-hidden">
         <canvas
           ref={canvasRef}
           data-testid="waterfall-canvas"
           width={800}
           height={300}
-          onPointerMove={handlePointerMove}
-          onPointerLeave={() => setCursorFreqHz(null)}
-          onDoubleClick={handleResetView}
-          onWheel={handleWheel}
-          className="w-full h-full block cursor-crosshair"
+          className="w-full h-full block"
           aria-label="RF Waterfall Display Canvas"
         />
 

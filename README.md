@@ -137,8 +137,43 @@ WantedBy=multi-user.target
 ## Core Operational Notes
 
 - **Channel Presets & Validation:** Save 1–3 sub-channels per preset within `0.85 * sample_rate` (max `450.000 MHz`; `Airband` `108–137 MHz`; `Ham` `144–148` / `420–450 MHz`). Tuner center automatically avoids the `±15 kHz` DC spike.
-- **Waterfall Controls:** Display-only canvas (no accidental click-to-tune or mouse drag panning). Use toolbar controls for `Map` colormap, `Auto Range` / manual `Min–Max dB`, `Brt`, `Ctr`, `1x–16x` center zoom (`Reset View` / double-click), and `FPS` (`10`/`20`/`30`). Configure `waterfall_fft_size` (`4096`–`65536`), `waterfall_size`, and `zstd` compression in **Settings -> Waterfall**.
+- **Waterfall Display:** Display-only canvas with no toolbar controls, panning, or zoom gestures. The viewport automatically fits the configured channel frequencies and centers the span when several frequencies are active. Configure colormap, auto range, min/max dB, brightness, contrast, and FPS in **Settings -> Waterfall**, along with `waterfall_fft_size` (`4096`–`65536`), `waterfall_size`, and `zstd` compression.
 - **Dongle Settings (`Settings -> Dongle`):** Configure device index, sample rate (`2048000` default), `RF Gain` (`manual` or `auto`), direct `PPM Offset` (`-100..100`), hardware `Bias-Tee`, and `Direct Sampling`. Hardware disconnects flush active recordings and auto-retry every `1.5 s`, logging to `stdout` and `storage/logs/dongle.log`.
+
+---
+
+## Development (Hot Reload)
+
+For day-to-day development, run the backend and the Vite dev server together:
+
+```bash
+./scripts/dev.sh
+```
+
+This starts:
+
+- Rust backend at `http://127.0.0.1:8000`, bound to `0.0.0.0:8000` (debug build, incremental recompiles)
+- Vite at `http://localhost:3000`, bound to `0.0.0.0:3000`, with hot module replacement
+
+Open `http://localhost:3000` and log in with `admin` / `12345`. Vite proxies `/api` and `/ws` to the backend, so you do **not** need to run `npm run build` or rebuild the Rust binary when changing frontend code. Press `Ctrl+C` to stop both servers.
+
+Both servers bind to `0.0.0.0`, so other computers on the LAN can open `http://<server-lan-ip>:3000` for the UI, or `http://<server-lan-ip>:8000` for direct API/WebSocket access (the script prints these addresses when it starts). Allow both TCP ports through the host firewall if needed:
+
+```bash
+sudo ufw allow 3000/tcp
+sudo ufw allow 8000/tcp
+```
+
+Only expose the dev servers on networks you trust.
+
+If you prefer separate terminals:
+
+```bash
+cargo run --bin sdr-recorder -- --host 0.0.0.0 --port 8000   # terminal 1 (backend)
+cd frontend && npm run dev                                   # terminal 2 (frontend, binds 0.0.0.0)
+```
+
+Only run `npm run build` when producing the embedded production binary.
 
 ---
 
@@ -160,5 +195,5 @@ cargo build --release --bin sdr-recorder
 
 - **`usb_claim_interface error -6` / device busy:** Blacklist and unload `dvb_usb_rtl28xxu` (Step 1), then replug the USB dongle.
 - **Web UI shows `NO SDR DEVICE` / `SDR HARDWARE OFFLINE`:** Check `lsusb | grep -i rtl` and `rtl_test -t`, verify Docker has `privileged: true` + `/dev/bus/usb`, or inspect `storage/logs/dongle.log`.
-- **`ADC OVERLOAD — REDUCE RF GAIN` badge on waterfall:** Nearby strong RF signals are clipping the 8-bit RTL-SDR ADC (`0`/`255`). Lower **RF Gain** in **Settings -> Dongle** (manual mode, e.g. `15.7–28.0 dB`).
+- **Strong RF signals clip the RTL-SDR ADC:** Nearby signals can drive the 8-bit ADC into clipping (`0`/`255`). Lower **RF Gain** in **Settings -> Dongle** (manual mode, e.g. `15.7–28.0 dB`).
 - **`opus`/`mp3` saves as `.wav`:** Install `ffmpeg` on the host so encoder conversion runs cleanly.

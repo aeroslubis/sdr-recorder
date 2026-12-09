@@ -1,7 +1,7 @@
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { vi } from 'vitest';
 import { ThemeProvider } from '../context/ThemeContext';
-import { UiSettingsProvider } from '../context/UiSettingsContext';
+import { UiSettingsProvider, useUiSettings } from '../context/UiSettingsContext';
 import {
   COLORMAP_LUTS,
   WATERFALL_COLORMAPS,
@@ -141,6 +141,8 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2)', () => {
       },
     ];
 
+    const onViewportChange = vi.fn();
+
     const { rerender } = render(
       <ThemeProvider>
         <UiSettingsProvider>
@@ -149,8 +151,8 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2)', () => {
             tunerCenterHz={433500000}
             sampleRate={2048000}
             channels={channels}
-            focusedSlot={1}
             hardwareConnected={true}
+            onViewportChange={onViewportChange}
           />
         </UiSettingsProvider>
       </ThemeProvider>
@@ -165,55 +167,39 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2)', () => {
             tunerCenterHz={433500000}
             sampleRate={2048000}
             channels={channels}
-            focusedSlot={1}
             hardwareConnected={true}
+            onViewportChange={onViewportChange}
           />
         </UiSettingsProvider>
       </ThemeProvider>
     );
 
-    // Verify toolbar controls exist and work
-    const colormapSelect = screen.getByLabelText(/waterfall colormap/i) as HTMLSelectElement;
-    fireEvent.change(colormapSelect, { target: { value: 'inferno' } });
-    expect(colormapSelect.value).toBe('inferno');
+    // Simplified display: no toolbar, no controls, no CF/Span/cursor labels.
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+    expect(screen.queryByText(/CF /i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/span/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/cursor/i)).not.toBeInTheDocument();
 
-    // Zoom state pill next to Span is removed; zoom buttons remain interactive
-    expect(screen.queryByTestId('waterfall-view-state')).not.toBeInTheDocument();
-
-    // Zoom in visually to 4x so dragging pans the visible window
-    const zoom1Btn = screen.getByRole('button', { name: '1x' });
-    const zoom4Btn = screen.getByRole('button', { name: '4x' });
-    fireEvent.click(zoom4Btn);
-    expect(zoom4Btn.className).toContain('bg-ui-accent');
+    // Two channel frequencies are framed together and centered on their midpoint.
+    expect(onViewportChange).toHaveBeenCalled();
+    const lastCall = onViewportChange.mock.calls[
+      onViewportChange.mock.calls.length - 1
+    ] as [number, number];
+    const [startRatio, endRatio] = lastCall;
+    expect((startRatio + endRatio) / 2).toBeCloseTo(824000 / 2048000, 4);
+    expect(endRatio).toBeGreaterThan(startRatio);
 
     const canvas = screen.getByTestId('waterfall-canvas') as HTMLCanvasElement;
-    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
-      left: 0,
-      top: 0,
-      width: 800,
-      height: 300,
-      right: 800,
-      bottom: 300,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
+    expect(canvas.className).not.toContain('cursor-crosshair');
 
-    // Dragging zoomed canvas must NOT pan/shift the viewport or call fetch
-    const onViewportChange = vi.fn();
-    expect(canvas.className).toContain('cursor-crosshair');
-    expect(canvas.className).not.toContain('cursor-grab');
-
+    // The waterfall is not interactive: wheel and pointer gestures never move it.
+    const callsBefore = onViewportChange.mock.calls.length;
+    fireEvent.wheel(canvas, { deltaY: -100 });
+    fireEvent.pointerMove(canvas, { clientX: 100, clientY: 50 });
     fireEvent.pointerDown(canvas, { clientX: 400, clientY: 150, pointerId: 1 });
-    fireEvent.pointerMove(canvas, { clientX: 280, clientY: 150, pointerId: 1 });
     fireEvent.pointerUp(canvas, { clientX: 280, clientY: 150, pointerId: 1 });
-
-    expect(onViewportChange).not.toHaveBeenCalled();
+    expect(onViewportChange.mock.calls.length).toBe(callsBefore);
     expect(fetchSpy).not.toHaveBeenCalled();
-
-    // Reset View returns active state to 1x
-    fireEvent.click(screen.getByRole('button', { name: /reset view/i }));
-    expect(zoom1Btn.className).toContain('bg-ui-accent');
   });
 
   test('test_channel_click_activates_multi_frequency_channel_and_subchannel_focus', () => {
@@ -440,6 +426,27 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2)', () => {
       } as any;
 
       try {
+        const SettingsController = () => {
+          const { settings, updateSettings } = useUiSettings();
+          return (
+            <div>
+              <span data-testid="max-db">{settings.waterfallMaxDb}</span>
+              <button
+                type="button"
+                onClick={() =>
+                  updateSettings({
+                    waterfallAutoRange: false,
+                    waterfallMaxDb: 0,
+                    waterfallFps: 10,
+                  })
+                }
+              >
+                Configure waterfall
+              </button>
+            </div>
+          );
+        };
+
         const { rerender } = render(
           <ThemeProvider>
             <UiSettingsProvider>
@@ -449,19 +456,15 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2)', () => {
                 sampleRate={2048000}
                 hardwareConnected={true}
               />
+              <SettingsController />
             </UiSettingsProvider>
           </ThemeProvider>
         );
 
-        // Disable Auto Range and set Max dB = 0 (must not fall back to -15)
-        fireEvent.click(screen.getByRole('button', { name: /auto range/i }));
-        const maxDbInput = screen.getByLabelText(/maximum dB/i) as HTMLInputElement;
-        fireEvent.change(maxDbInput, { target: { value: '0' } });
-        expect(maxDbInput.value).toBe('0');
-
-        // Set FPS = 10 (100ms throttle window)
-        const fpsSelect = screen.getByLabelText(/waterfall fps/i) as HTMLSelectElement;
-        fireEvent.change(fpsSelect, { target: { value: '10' } });
+        // Disable Auto Range, set Max dB = 0 (must not fall back to -15), and
+        // set FPS = 10 (100ms throttle window) through the settings context.
+        fireEvent.click(screen.getByRole('button', { name: /configure waterfall/i }));
+        expect(screen.getByTestId('max-db').textContent).toBe('0');
 
         const drawsBeforeBurst = putImageDataSpy.mock.calls.length;
 
@@ -578,8 +581,22 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2)', () => {
     }
   });
 
-  test('WaterfallMonitor displays ADC overload badge and notifies viewport changes on zoom', () => {
+  test('WaterfallMonitor auto-fits channel frequencies without controls or ADC badge', () => {
     const onViewportChange = vi.fn();
+    const singleChannel: ChannelTelemetry[] = [
+      {
+        slot: 0,
+        name: 'Center',
+        frequency_hz: 434850000,
+        modulation: 'NFM',
+        squelch_threshold: -55,
+        rf_rssi_dbfs: -60,
+        squelch_metric_dbfs: -58,
+        squelch_open: false,
+        recording: false,
+        state: 'CLOSED',
+      },
+    ];
 
     const { rerender } = render(
       <ThemeProvider>
@@ -587,41 +604,58 @@ describe('WaterfallMonitor, ChannelSidebar, TopBar & SMeterBar (v2)', () => {
           <WaterfallMonitor
             tunerCenterHz={434850000}
             sampleRate={2048000}
+            channels={singleChannel}
             hardwareConnected={true}
-            adcOverload={true}
             onViewportChange={onViewportChange}
           />
         </UiSettingsProvider>
       </ThemeProvider>
     );
 
-    expect(screen.getByText(/ADC OVERLOAD/i)).toBeInTheDocument();
-    expect(onViewportChange).toHaveBeenCalledWith(0, 1);
+    // No toolbar, buttons, CF/Span labels, cursor readout, or ADC overload badge.
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+    expect(screen.queryByText(/ADC OVERLOAD/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/CF /i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/span/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/cursor/i)).not.toBeInTheDocument();
 
-    const canvas = screen.getByTestId('waterfall-canvas');
-    fireEvent.wheel(canvas, { deltaY: -100 });
-    expect(onViewportChange).toHaveBeenLastCalledWith(0.25, 0.75);
+    // A single channel is centered with the minimum automatic span (1/8 of the band).
+    expect(onViewportChange).toHaveBeenCalled();
+    const [start, end] = onViewportChange.mock.calls[0] as [number, number];
+    expect((start + end) / 2).toBeCloseTo(0.5, 5);
+    expect(end - start).toBeCloseTo(1 / 8, 5);
 
-    // Dragging with the mouse while zoomed must NOT pan or change viewport ratios
-    fireEvent.pointerDown(canvas, { clientX: 300, clientY: 120, pointerId: 2 });
-    fireEvent.pointerMove(canvas, { clientX: 100, clientY: 120, pointerId: 2 });
-    fireEvent.pointerUp(canvas, { clientX: 100, clientY: 120, pointerId: 2 });
-    expect(onViewportChange).toHaveBeenLastCalledWith(0.25, 0.75);
-
+    // Multi-frequency channels stay centered on their midpoint.
     rerender(
       <ThemeProvider>
         <UiSettingsProvider>
           <WaterfallMonitor
             tunerCenterHz={434850000}
             sampleRate={2048000}
+            channels={[
+              { ...singleChannel[0], slot: 1, frequency_hz: 434400000 },
+              { ...singleChannel[0], slot: 2, frequency_hz: 434900000 },
+            ]}
             hardwareConnected={true}
-            adcOverload={false}
             onViewportChange={onViewportChange}
           />
         </UiSettingsProvider>
       </ThemeProvider>
     );
-    expect(screen.queryByText(/ADC OVERLOAD/i)).not.toBeInTheDocument();
+    const last = onViewportChange.mock.calls[
+      onViewportChange.mock.calls.length - 1
+    ] as [number, number];
+    // Midpoint of 434.400 MHz and 434.900 MHz = 434.650 MHz.
+    expect((last[0] + last[1]) / 2).toBeCloseTo(824000 / 2048000, 5);
+
+    // Wheel and pointer gestures never move the view.
+    const canvas = screen.getByTestId('waterfall-canvas');
+    const callsBefore = onViewportChange.mock.calls.length;
+    fireEvent.wheel(canvas, { deltaY: -100 });
+    fireEvent.pointerDown(canvas, { clientX: 300, clientY: 120, pointerId: 2 });
+    fireEvent.pointerMove(canvas, { clientX: 100, clientY: 120, pointerId: 2 });
+    fireEvent.pointerUp(canvas, { clientX: 100, clientY: 120, pointerId: 2 });
+    expect(onViewportChange.mock.calls.length).toBe(callsBefore);
   });
 
   test('WaterfallMonitor uses linear bin interpolation across pixels and ignores edge rolloff in auto-range', () => {

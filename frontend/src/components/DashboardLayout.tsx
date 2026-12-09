@@ -50,7 +50,6 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
   const [ppmOffset, setPpmOffset] = useState<number>(0);
   const [dongleExtraConfig, setDongleExtraConfig] = useState<Partial<DongleHardwareConfig>>({});
   const [hardwareConnected, setHardwareConnected] = useState<boolean>(true);
-  const [adcOverload, setAdcOverload] = useState<boolean>(false);
   const [dismissedNoDeviceModal, setDismissedNoDeviceModal] = useState<boolean>(false);
 
   useEffect(() => {
@@ -475,12 +474,6 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
               if (msg.sample_rate) setSampleRate(msg.sample_rate);
               if (typeof msg.hardware_connected === 'boolean') {
                 setHardwareConnected(msg.hardware_connected);
-                if (!msg.hardware_connected) {
-                  setAdcOverload(false);
-                }
-              }
-              if (typeof msg.adc_overload === 'boolean') {
-                setAdcOverload(msg.adc_overload);
               }
               if (typeof msg.focused_slot === 'number') {
                 setFocusedSlot(msg.focused_slot);
@@ -986,9 +979,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ className = ''
               tunerCenterHz={tunerCenterHz}
               sampleRate={sampleRate}
               channels={channels}
-              focusedSlot={focusedSlot}
               hardwareConnected={hardwareConnected}
-              adcOverload={adcOverload}
               onViewportChange={(startRatio, endRatio) => {
                 waterfallViewportRef.current = {
                   start_ratio: startRatio,

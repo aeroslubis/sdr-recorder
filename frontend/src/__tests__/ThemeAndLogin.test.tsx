@@ -37,7 +37,6 @@ const UiSettingsConsumer: React.FC = () => {
       <span data-testid="wf-autorange">{String(settings.waterfallAutoRange)}</span>
       <span data-testid="wf-brightness">{settings.waterfallBrightness}</span>
       <span data-testid="wf-contrast">{settings.waterfallContrast}</span>
-      <span data-testid="wf-zoom">{settings.waterfallZoom}</span>
       <span data-testid="wf-fps">{settings.waterfallFps}</span>
       <span data-testid="wf-volume">{settings.defaultVolume}</span>
       <span data-testid="wf-continuous">{String(settings.continuousPlayback)}</span>
@@ -51,7 +50,6 @@ const UiSettingsConsumer: React.FC = () => {
             waterfallAutoRange: false,
             waterfallBrightness: 12,
             waterfallContrast: 1.4,
-            waterfallZoom: 4,
             waterfallFps: 30,
           })
         }
@@ -127,7 +125,6 @@ describe('Night/Light ThemeContext, NovaSDR UiSettingsContext & Dahua LoginView'
     expect(screen.getByTestId('wf-autorange').textContent).toBe('true');
     expect(screen.getByTestId('wf-brightness').textContent).toBe('0');
     expect(screen.getByTestId('wf-contrast').textContent).toBe('1');
-    expect(screen.getByTestId('wf-zoom').textContent).toBe('1');
     expect(screen.getByTestId('wf-fps').textContent).toBe('20');
     expect(screen.getByTestId('wf-volume').textContent).toBe(String(DEFAULT_UI_SETTINGS.defaultVolume));
     expect(screen.getByTestId('wf-continuous').textContent).toBe('false');
@@ -135,7 +132,6 @@ describe('Night/Light ThemeContext, NovaSDR UiSettingsContext & Dahua LoginView'
     fireEvent.click(screen.getByText('Update Waterfall'));
 
     expect(screen.getByTestId('wf-colormap').textContent).toBe('inferno');
-    expect(screen.getByTestId('wf-zoom').textContent).toBe('4');
     expect(screen.getByTestId('wf-fps').textContent).toBe('30');
 
     const persisted = JSON.parse(localStorage.getItem(UI_SETTINGS_STORAGE_KEY) || '{}');
