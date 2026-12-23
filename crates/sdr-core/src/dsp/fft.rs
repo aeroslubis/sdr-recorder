@@ -271,13 +271,13 @@ impl WaterfallProcessor {
         };
 
         let count = end - start + 1;
-        for idx in start..=end {
+        for (offset, value) in self.shifted_pwr[start..=end].iter_mut().enumerate() {
             let t = if count > 1 {
-                (idx - start) as f32 / (count - 1) as f32
+                offset as f32 / (count - 1) as f32
             } else {
                 0.5
             };
-            self.shifted_pwr[idx] = left + (right - left) * t;
+            *value = left + (right - left) * t;
         }
     }
 

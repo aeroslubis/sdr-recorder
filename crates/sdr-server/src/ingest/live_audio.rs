@@ -49,7 +49,7 @@ impl LiveAudioEncoder {
         frame.push(LIVE_ULAW_FRAME_TAG);
         frame.push(slot);
 
-        for group in combined[..processed].chunks_exact(DOWNSAMPLE_FACTOR) {
+        for group in combined[..processed].as_chunks::<DOWNSAMPLE_FACTOR>().0 {
             // Box-average the 3 input samples before picking the 8 kHz sample.
             let sum: i32 = group.iter().map(|&s| s as i32).sum();
             let sample = (sum as f64 / DOWNSAMPLE_FACTOR as f64).round() as i16;
